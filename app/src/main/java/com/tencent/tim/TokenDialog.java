@@ -437,39 +437,108 @@ public class TokenDialog {
         });
         root.addView(close);
 
-        dlg.setContentView(root);
+        final boolean agentFrosted = agentMode && landscape;
         Window w = dlg.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawableResource(android.R.color.transparent);
-            WindowManager.LayoutParams wp = w.getAttributes();
-            boolean fullScreen = agentMode && landscape;
-            boolean frosted = false;
-            if (fullScreen) {
+        final android.widget.ImageView frostedBg;
+        if (agentFrosted) {
+            // 上号页的 Token 页：整屏毛玻璃背景，内容卡片叠在模糊快照上
+            android.widget.FrameLayout page = new android.widget.FrameLayout(c);
+            page.setBackgroundColor(0x33000000);
+            frostedBg = new android.widget.ImageView(c);
+            frostedBg.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+            page.addView(frostedBg, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+            page.addView(root, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+            dlg.setContentView(page);
+            if (w != null) {
+                w.setBackgroundDrawableResource(android.R.color.transparent);
+                WindowManager.LayoutParams wp = w.getAttributes();
                 wp.width = WindowManager.LayoutParams.MATCH_PARENT;
                 wp.height = WindowManager.LayoutParams.MATCH_PARENT;
+                wp.dimAmount = 0f;
+                w.setAttributes(wp);
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                     try {
-                        WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
-                        frosted = wm == null || wm.isCrossWindowBlurEnabled();
+                        w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                        w.setBackgroundBlurRadius(dp(c, 24));
                     } catch (Throwable ignored) {
-                        frosted = false;
                     }
                 }
-                wp.dimAmount = frosted ? 0.08f : 0.35f;
-            } else {
+            }
+        } else {
+            frostedBg = null;
+            dlg.setContentView(root);
+            if (w != null) {
+                w.setBackgroundDrawableResource(android.R.color.transparent);
+                WindowManager.LayoutParams wp = w.getAttributes();
                 wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.92f);
                 wp.height = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.78f);
-            }
-            w.setAttributes(wp);
-            if (fullScreen && frosted) {
-                try {
-                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                    w.setBackgroundBlurRadius(dp(c, 24));
-                } catch (Throwable ignored) {
-                }
+                w.setAttributes(wp);
             }
         }
-        dlg.show();
+
+        if (agentFrosted && c instanceof android.app.Activity
+                && android.os.Build.VERSION.SDK_INT >= 26) {
+            final android.app.Activity act = (android.app.Activity) c;
+            final boolean[] shown = new boolean[1];
+            final Runnable showNow = new Runnable() {
+                @Override
+                public void run() {
+                    if (shown[0]) return;
+                    shown[0] = true;
+                    try { dlg.show(); } catch (Throwable ignored) {
+                    }
+                }
+            };
+            try {
+                android.view.View decor = act.getWindow().getDecorView();
+                final int dw = decor.getWidth();
+                final int dh = decor.getHeight();
+                if (dw <= 0 || dh <= 0) {
+                    showNow.run();
+                } else {
+                    final android.graphics.Bitmap shot = android.graphics.Bitmap.createBitmap(
+                            dw, dh, android.graphics.Bitmap.Config.ARGB_8888);
+                    android.view.PixelCopy.request(act.getWindow(), shot,
+                            new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                                @Override
+                                public void onPixelCopyFinished(int copyResult) {
+                                    if (copyResult == android.view.PixelCopy.SUCCESS) {
+                                        try {
+                                            // 先缩小再双线性放大，得到柔和的毛玻璃底图
+                                            int sw = Math.max(1, dw / 12);
+                                            int sh = Math.max(1, dh / 12);
+                                            android.graphics.Bitmap small = android.graphics.Bitmap.createScaledBitmap(shot, sw, sh, true);
+                                            frostedBg.setImageBitmap(small);
+                                            if (frostedBg.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+                                                ((android.graphics.drawable.BitmapDrawable) frostedBg.getDrawable()).setFilterBitmap(true);
+                                            }
+                                            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                                try {
+                                                    frostedBg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                                                            8f, 8f, android.graphics.Shader.TileMode.CLAMP));
+                                                } catch (Throwable ignored) {
+                                                }
+                                            }
+                                            frostedBg.setAlpha(0.92f);
+                                        } catch (Throwable ignored) {
+                                        }
+                                        try { shot.recycle(); } catch (Throwable ignored) {
+                                        }
+                                    }
+                                    showNow.run();
+                                }
+                            }, new android.os.Handler(android.os.Looper.getMainLooper()));
+                }
+            } catch (Throwable t) {
+                showNow.run();
+            }
+        } else {
+            dlg.show();
+        }
     }
 
     private static void fill(final Context c, final LinearLayout box, final TextView tip,
