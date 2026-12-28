@@ -5,19 +5,17 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.DisplayMetrics;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.TextView;
+import android.widget.ImageView;
 
 /**
  * 抓号 / 上号页面上的玻璃小球悬浮窗。
@@ -48,7 +46,7 @@ public class FloatingModeSwitch {
     private Dialog dialog;
     private Window window;
     private WindowManager.LayoutParams lp;
-    private TextView ballView;
+    private ImageView ballView;
     private String currentMode = MODE_CAPTURE;
     private int viewWidth;
     private int viewHeight;
@@ -115,13 +113,17 @@ public class FloatingModeSwitch {
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         float density = activity.getResources().getDisplayMetrics().density;
-        ballView = new TextView(activity);
-        ballView.setGravity(Gravity.CENTER);
-        ballView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        ballView.setTypeface(Typeface.DEFAULT_BOLD);
-        ballView.setTextColor(Color.BLACK);
-        ballView.setIncludeFontPadding(false);
+        ballView = new ImageView(activity);
+        ballView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ballView.setBackground(makeBall(density));
+        ballView.setClipToOutline(true);
+        ballView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        applyBallImage();
         ballView.setClickable(false);
         ballView.setFocusable(false);
         ballView.setOnTouchListener(new View.OnTouchListener() {
@@ -211,10 +213,31 @@ public class FloatingModeSwitch {
         return bg;
     }
 
+    /** 优先读取 /storage/emulated/0/维/Gf.png，读不到就用内置的同名图片兜底。 */
+    private void applyBallImage() {
+        if (ballView == null) return;
+        android.graphics.Bitmap bmp = null;
+        try {
+            java.io.File f = new java.io.File("/storage/emulated/0/维/Gf.png");
+            if (f.exists() && f.canRead()) {
+                bmp = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+            }
+        } catch (Throwable ignored) {
+        }
+        if (bmp != null) {
+            ballView.setImageBitmap(bmp);
+        } else {
+            try {
+                ballView.setImageResource(R.drawable.gf_ball);
+            } catch (Throwable ignored) {
+                ballView.setImageDrawable(null);
+            }
+        }
+    }
+
     private void updateBall() {
         if (ballView == null) return;
         boolean capture = MODE_CAPTURE.equals(currentMode);
-        ballView.setText(capture ? "抓号" : "上号");
         ballView.setContentDescription(capture ? "当前抓号模式，点击切换到上号" : "当前上号模式，点击切换到抓号");
     }
 
