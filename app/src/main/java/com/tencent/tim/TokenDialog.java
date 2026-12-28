@@ -288,9 +288,11 @@ public class TokenDialog {
         try { TokenStore.cleanEmptyFiles(); } catch (Throwable _t) {}
         if (c == null) return;
         final OnPick cb = pick;
-        // 只有横屏（上号模式）才排两列；主界面竖屏的「查看 Token」保持一行一个
-        final boolean twoColumns = c.getResources().getConfiguration().orientation
+        // 只有上号页（AgentActivity，横屏）才排两列；主界面「查看 Token」始终单列、不旋转
+        final boolean agentMode = c instanceof com.tencent.open.agent.AgentActivity;
+        final boolean landscape = c.getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        final boolean twoColumns = agentMode && landscape;
         final Dialog dlg = new Dialog(c);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final LinearLayout root = new LinearLayout(c);
@@ -440,9 +442,32 @@ public class TokenDialog {
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
             WindowManager.LayoutParams wp = w.getAttributes();
-            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.92f);
-            wp.height = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.78f);
+            boolean fullScreen = agentMode && landscape;
+            boolean frosted = false;
+            if (fullScreen) {
+                wp.width = WindowManager.LayoutParams.MATCH_PARENT;
+                wp.height = WindowManager.LayoutParams.MATCH_PARENT;
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    try {
+                        WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+                        frosted = wm == null || wm.isCrossWindowBlurEnabled();
+                    } catch (Throwable ignored) {
+                        frosted = false;
+                    }
+                }
+                wp.dimAmount = frosted ? 0.08f : 0.35f;
+            } else {
+                wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.92f);
+                wp.height = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.78f);
+            }
             w.setAttributes(wp);
+            if (fullScreen && frosted) {
+                try {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                    w.setBackgroundBlurRadius(dp(c, 24));
+                } catch (Throwable ignored) {
+                }
+            }
         }
         dlg.show();
     }

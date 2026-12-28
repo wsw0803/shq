@@ -127,6 +127,8 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 主界面始终竖屏；上号页的横屏不影响到这里
+        try { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); } catch (Throwable ignored) {}
 
         setupImmersiveMode();
 
@@ -1177,6 +1179,7 @@ public class MainActivity extends BaseActivity {
         if (d.isEmpty()) return list;
         if (d.startsWith("https://github.com/")) {
             list.add("https://gh-proxy.com/" + d);
+            list.add("https://ghproxy.net/" + d);
             list.add("https://ghfast.top/" + d);
             list.add(d);
         } else {

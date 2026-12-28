@@ -59,7 +59,7 @@ public class Updater {
     private static final int THREADS = 8;
     /** 每个分片最近一次真正收到数据的时刻，用于判断「假死」。 */
     private static final long[] lastProgress = new long[THREADS];
-    private static final long MIN_SIZE = 500000L;
+    private static final long MIN_SIZE = 50000L;
 
     private static final int OK = 0;
     private static final int FAIL_DOWNLOAD = 1;
@@ -79,6 +79,7 @@ public class Updater {
         volatile double speed = 0;
         volatile String curHost = "";
         volatile String pickUrl = "";
+        final java.util.List<String> sources = new java.util.ArrayList<String>();
         volatile boolean rangeOk = false;
     }
 
@@ -204,16 +205,38 @@ public class Updater {
         try { return new URL(url).getHost(); } catch (Exception e) { return ""; }
     }
 
+    private static final class ProbeInfo {
+        final String url;
+        final boolean range;
+        final long total;
+        final long ms;
+        ProbeInfo(String url, boolean range, long total, long ms) {
+            this.url = url;
+            this.range = range;
+            this.total = total;
+            this.ms = ms;
+        }
+    }
+
+    /**
+     * 并发探测所有线路：
+     * - 优先选择支持 Range 的线路（才能多线程 + 多线路分片）；
+     * - 记录响应耗时，耗时最短的排前面；
+     * - 支持 Range 的线路可以一起参与分片下载，聚合带宽。
+     */
     private static boolean probe(final Job job, final java.util.List<String> urls, final long expectSize) {
-        final Object foundLock = new Object();
-        final boolean[] found = new boolean[1];
+        final Object lock = new Object();
+        final java.util.List<ProbeInfo> results = new java.util.ArrayList<>();
+        final int[] pending = new int[]{ urls.size() };
+        final long probeStart = System.currentTimeMillis();
         for (int i = 0; i < urls.size(); i++) {
             final String u = urls.get(i);
             new Thread(new Runnable() {
                 public void run() {
                     HttpURLConnection c = null;
+                    long started = System.currentTimeMillis();
                     try {
-                        c = open(u, 0, 0, 8000, 12000);
+                        c = open(u, 0, 0, 5000, 8000);
                         int code = c.getResponseCode();
                         long t = -1;
                         boolean rg = false;
@@ -222,30 +245,73 @@ public class Updater {
                             rg = t > 0;
                         } else if (code == 200) {
                             t = c.getContentLength();
+                            if (t <= 0) t = -1;
                         }
-                        if (t <= MIN_SIZE) return;
-                        if (expectSize > 0 && t != expectSize) return;
-                        synchronized (foundLock) {
-                            if (found[0]) return;
-                            found[0] = true;
-                            job.total.set(t);
-                            job.rangeOk = rg;
-                            job.pickUrl = u;
-                            job.curHost = hostOf(u);
+                        if (t > MIN_SIZE && (expectSize <= 0 || t == expectSize)) {
+                            ProbeInfo info = new ProbeInfo(u, rg, t, System.currentTimeMillis() - started);
+                            synchronized (lock) {
+                                results.add(info);
+                            }
                         }
                     } catch (Exception e) {
                     } finally {
                         if (c != null) c.disconnect();
+                        synchronized (lock) {
+                            pending[0]--;
+                            lock.notifyAll();
+                        }
                     }
                 }
             }).start();
         }
-        long deadline = System.currentTimeMillis() + 15000L;
-        while (System.currentTimeMillis() < deadline) {
-            synchronized (foundLock) { if (found[0]) return true; }
-            try { Thread.sleep(120L); } catch (Exception e) {}
+        long firstRangeAt = -1L;
+        long deadline = probeStart + 6000L;
+        synchronized (lock) {
+            while (pending[0] > 0 && System.currentTimeMillis() < deadline) {
+                int rangeCount = 0;
+                for (ProbeInfo r : results) {
+                    if (r.range) rangeCount++;
+                }
+                if (rangeCount > 0) {
+                    if (firstRangeAt < 0) firstRangeAt = System.currentTimeMillis();
+                    if (rangeCount >= 2 || System.currentTimeMillis() - firstRangeAt >= 600L) break;
+                }
+                long wait = Math.min(deadline - System.currentTimeMillis(), 120L);
+                if (wait <= 0) break;
+                try { lock.wait(wait); } catch (InterruptedException e) { break; }
+            }
         }
-        synchronized (foundLock) { return found[0]; }
+        java.util.List<ProbeInfo> best = new java.util.ArrayList<>();
+        synchronized (lock) { best.addAll(results); }
+        if (best.isEmpty()) return false;
+        java.util.Collections.sort(best, new java.util.Comparator<ProbeInfo>() {
+            public int compare(ProbeInfo a, ProbeInfo b) {
+                if (a.range != b.range) return a.range ? -1 : 1;
+                if (a.ms < b.ms) return -1;
+                if (a.ms > b.ms) return 1;
+                return 0;
+            }
+        });
+        boolean anyRange = false;
+        long total = -1;
+        job.sources.clear();
+        for (ProbeInfo r : best) {
+            if (r.range) {
+                anyRange = true;
+                if (job.sources.size() < 4) job.sources.add(r.url);
+            }
+            if (total < 0) total = r.total;
+        }
+        if (!anyRange) {
+            job.sources.clear();
+            job.sources.add(best.get(0).url);
+            total = best.get(0).total;
+        }
+        job.rangeOk = anyRange;
+        job.total.set(total);
+        job.pickUrl = job.sources.get(0);
+        job.curHost = hostOf(job.pickUrl);
+        return true;
     }
 
     private static long loadState(Job job, File state, long t) {
@@ -331,6 +397,8 @@ public class Updater {
         if (!probe(job, urls, expectSize)) return FAIL_DOWNLOAD;
 
         final String src = job.pickUrl;
+        final java.util.List<String> sources = new java.util.ArrayList<String>(job.sources);
+        if (sources.isEmpty()) sources.add(src);
         final long total = job.total.get();
 
         if (out.exists() && out.length() == total && total > MIN_SIZE) {
@@ -378,7 +446,7 @@ public class Updater {
             new Thread(new Runnable() {
                 public void run() {
                     try {
-                        worker(act, job, bar, tip, src, part, idx);
+                        worker(act, job, bar, tip, sources, part, idx);
                     } catch (Throwable e) {
                     } finally {
                         latch.countDown();
@@ -406,11 +474,12 @@ public class Updater {
     }
 
     private static void worker(Activity act, Job job, ProgressBar bar, TextView tip,
-                               String src, File part, int idx) {
+                               java.util.List<String> sources, File part, int idx) {
         long len = job.segEnd[idx] - job.segStart[idx] + 1;
         int tries = 0;
         lastProgress[idx] = System.currentTimeMillis();
         while (job.segDone[idx] < len && !job.aborted.get()) {
+            String src = sources.get((idx + tries) % sources.size());
             HttpURLConnection c = null;
             InputStream in = null;
             RandomAccessFile raf = null;
@@ -418,7 +487,8 @@ public class Updater {
                 long pos = job.segStart[idx] + job.segDone[idx];
                 c = open(src, pos, job.segEnd[idx], 10000, 20000);
                 int code = c.getResponseCode();
-                if (code != 206 && code != 200) throw new Exception("http " + code);
+                // 分片下载必须拿到 206，不能把 200 的整包内容从当前位置硬写
+                if (code != 206) throw new Exception("http " + code);
                 in = c.getInputStream();
                 raf = new RandomAccessFile(part, "rw");
                 raf.seek(pos);
