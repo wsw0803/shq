@@ -288,16 +288,9 @@ public class TokenDialog {
         try { TokenStore.cleanEmptyFiles(); } catch (Throwable _t) {}
         if (c == null) return;
         final OnPick cb = pick;
-        final android.app.Activity hostActivity = (c instanceof android.app.Activity) ? (android.app.Activity) c : null;
-        final int previousOrientation = hostActivity != null
-                ? hostActivity.getRequestedOrientation()
-                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-        if (hostActivity != null) {
-            try {
-                hostActivity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-            } catch (Throwable ignored) {
-            }
-        }
+        // 只有横屏（上号模式）才排两列；主界面竖屏的「查看 Token」保持一行一个
+        final boolean twoColumns = c.getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         final Dialog dlg = new Dialog(c);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final LinearLayout root = new LinearLayout(c);
@@ -406,7 +399,7 @@ public class TokenDialog {
                     if (last[0] != null) last[0].setBackground(glass(c, 12, false));
                     tb.setBackground(glass(c, 12, true));
                     last[0] = tb;
-                    fill(c, box, tip, cb, dlg, g);
+                    fill(c, box, tip, cb, dlg, g, twoColumns);
                 }
             });
             if (g.equals(initial)) {
@@ -428,7 +421,7 @@ public class TokenDialog {
             empty.setPadding(pad, pad * 2, pad, pad * 2);
             box.addView(empty);
         } else {
-            fill(c, box, tip, cb, dlg, initial);
+            fill(c, box, tip, cb, dlg, initial, twoColumns);
         }
 
         TextView close = new TextView(c);
@@ -442,38 +435,21 @@ public class TokenDialog {
         });
         root.addView(close);
 
-        final android.widget.FrameLayout page = new android.widget.FrameLayout(c);
-        int outer = dp(c, 14);
-        page.setPadding(outer, outer, outer, outer);
-        page.addView(root, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
-        dlg.setContentView(page);
-        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
-                if (hostActivity != null) {
-                    try {
-                        hostActivity.setRequestedOrientation(previousOrientation);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        });
+        dlg.setContentView(root);
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
             WindowManager.LayoutParams wp = w.getAttributes();
-            wp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            wp.height = WindowManager.LayoutParams.MATCH_PARENT;
-            wp.dimAmount = 0f;
+            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.92f);
+            wp.height = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.78f);
             w.setAttributes(wp);
         }
         dlg.show();
     }
 
     private static void fill(final Context c, final LinearLayout box, final TextView tip,
-                             final OnPick cb, final Dialog dlg, final String game) {
+                             final OnPick cb, final Dialog dlg, final String game,
+                             final boolean twoColumns) {
         box.removeAllViews();
         final List<TokenStore.Entry> list = TokenStore.loadGame(game);
         tip.setText(game + " · " + list.size() + " 个账号" + (cb == null ? "" : " · 点击即登录"));
@@ -485,6 +461,10 @@ public class TokenDialog {
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(c, 8), dp(c, 40), dp(c, 8), dp(c, 40));
             box.addView(empty);
+            return;
+        }
+        if (!twoColumns) {
+            for (TokenStore.Entry e : list) box.addView(card(c, e, cb, dlg));
             return;
         }
         int gap = dp(c, 8);
