@@ -96,6 +96,23 @@
                 android:paddingBottom="10dp" />
         </RadioGroup>
 
+        <!-- 伪装正常扫码登录：开启后抓号扫完二维码自动静默上号 -->
+        <Button
+            android:id="@+id/btn_fake_qr_login"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginBottom="10dp"
+            android:text="伪装正常扫码登录: 关闭"
+            android:textSize="12sp"
+            android:textColor="@color/text_primary"
+            android:background="@drawable/glass_card"
+            android:tag="glass"
+            android:textAllCaps="false"
+            android:stateListAnimator="@null"
+            android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp" />
+
         <!-- 中部：游戏大卡 + 动作磁贴 + 状态条 -->
         <ScrollView
             android:layout_width="match_parent"

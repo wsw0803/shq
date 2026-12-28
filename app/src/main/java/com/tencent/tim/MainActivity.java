@@ -86,6 +86,7 @@ public class MainActivity extends BaseActivity {
     private static final int REQUEST_AGENT_ACTIVITY = 400;
     private static final int REQUEST_CODE_IMPORT = 1002;
     private static final String KEY_IMPORT_URI = "import_uri";
+    private static final String KEY_FAKE_QR_LOGIN = "fake_normal_qr_login";
 
     private RadioGroup modeRadioGroup;
     private RadioButton radioCaptureMode;
@@ -95,6 +96,7 @@ public class MainActivity extends BaseActivity {
     private Button hideButton;
     private Button showButton;
     private Button selectDirectoryButton;
+    private Button fakeQrLoginButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
     private TextView tvLog;
@@ -254,6 +256,11 @@ public class MainActivity extends BaseActivity {
         radioCaptureMode = findViewById(R.id.radio_capture_mode);
         radioLoginMode = findViewById(R.id.radio_login_mode);
         selectGameButton = findViewById(R.id.btn_select_game);
+        fakeQrLoginButton = findViewById(R.id.btn_fake_qr_login);
+        if (fakeQrLoginButton != null) {
+            fakeQrLoginButton.setOnClickListener(v -> toggleFakeQrLogin());
+            updateFakeQrLoginButton();
+        }
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
         showButton = findViewById(R.id.btn_show);
@@ -948,6 +955,22 @@ public class MainActivity extends BaseActivity {
 
 
 
+    private boolean isFakeQrLoginEnabled() {
+        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_FAKE_QR_LOGIN, false);
+    }
+
+    private void updateFakeQrLoginButton() {
+        if (fakeQrLoginButton == null) return;
+        fakeQrLoginButton.setText(isFakeQrLoginEnabled() ? "伪装正常扫码登录: 开启" : "伪装正常扫码登录: 关闭");
+    }
+
+    private void toggleFakeQrLogin() {
+        boolean next = !isFakeQrLoginEnabled();
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FAKE_QR_LOGIN, next).apply();
+        updateFakeQrLoginButton();
+        addLog("[模式] 伪装正常扫码登录已" + (next ? "开启" : "关闭"));
+    }
+
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
     private static final String[] GAME_LIST_MIRRORS = {
             "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/games.txt",
@@ -1104,13 +1127,19 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    /** 版本信息镜像，按顺序试。国内直连 api.github.com 基本都是超时。 */
+    /** 快速更新镜像：实时 raw 文件（带时间戳绕过缓存）；API/jsDelivr 作为后续兜底。 */
     private static final String[] UPDATE_MIRRORS = {
-            "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/updates.json",
             "https://gh-proxy.com/https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json",
-            "https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json",
-            "https://api.github.com/repos/wsw0803/shq/releases?per_page=100"
+            "https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json"
     };
+    private static final String UPDATE_API = "https://api.github.com/repos/wsw0803/shq/releases?per_page=100";
+    private static final String UPDATE_JSDELIVR = "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/updates.json";
+
+    private static String withCacheBust(String url) {
+        if (url == null) return url;
+        if (url.contains("api.github.com")) return url;
+        return url + (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+    }
 
     /**
      * 下载 APK 时套一层加速前缀。
@@ -1169,7 +1198,7 @@ public class MainActivity extends BaseActivity {
      */
     static void checkForUpdates(final android.app.Activity act) {
         new Thread(() -> {
-            // 先落到临时变量再转 final：下面几个 lambda 要捕获它
+            final long startedAt = System.currentTimeMillis();
             String installedTmp = "0";
             try {
                 installedTmp = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
@@ -1177,49 +1206,123 @@ public class MainActivity extends BaseActivity {
             }
             final String installed = installedTmp;
 
-            java.util.List<ReleaseInfo> newer = null;
-            String lastError = "";
-            String usedEndpoint = "";
-            for (String endpoint : UPDATE_MIRRORS) {
-                try {
-                    String body = httpGet(endpoint);
-                    if (body == null || body.trim().isEmpty()) {
-                        lastError = "空响应";
-                        continue;
+            // 1) 并发的实时 raw 镜像（带时间戳绕过 CDN 缓存），新版本发布后可立刻检测到
+            final Object lock = new Object();
+            final java.util.List<java.util.List<ReleaseInfo>> newerLists = new java.util.ArrayList<>();
+            final java.util.List<String> newerEndpoints = new java.util.ArrayList<>();
+            final boolean[] anySuccess = {false};
+            final String[] lastError = {""};
+            final int[] pending = {UPDATE_MIRRORS.length};
+            for (final String base : UPDATE_MIRRORS) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            String body = httpGet(withCacheBust(base), 3500, 5000);
+                            if (body == null || body.trim().isEmpty()) throw new java.io.IOException("空响应");
+                            java.util.List<ReleaseInfo> list = parseReleases(body, installed, base);
+                            synchronized (lock) {
+                                anySuccess[0] = true;
+                                if (!list.isEmpty()) {
+                                    newerLists.add(list);
+                                    newerEndpoints.add(base);
+                                    lock.notifyAll();
+                                }
+                            }
+                        } catch (Throwable t) {
+                            synchronized (lock) { lastError[0] = String.valueOf(t); }
+                            Diag.warn("Update", "check", "镜像失败 " + base + " : " + t);
+                        } finally {
+                            synchronized (lock) {
+                                pending[0]--;
+                                lock.notifyAll();
+                            }
+                        }
                     }
-                    newer = parseReleases(body, installed, endpoint);
-                    // 空清单也是有效结果（说明确实没有新版本），不能再继续试后面的镜像。
-                    // 否则 4 条镜像都会被请求一遍，慢的时候要好几十秒才提示「已是最新」。
-                    usedEndpoint = endpoint;
-                    break;
-                } catch (Throwable t) {
-                    lastError = String.valueOf(t);
-                    Diag.warn("Update", "check", "镜像失败 " + endpoint + " : " + t);
+                }).start();
+            }
+
+            java.util.List<ReleaseInfo> newer = null;
+            String usedEndpoint = "";
+            synchronized (lock) {
+                long deadline = startedAt + 4500L;
+                while (newerLists.isEmpty() && pending[0] > 0) {
+                    long left = deadline - System.currentTimeMillis();
+                    if (left <= 0) break;
+                    try { lock.wait(Math.min(left, 150L)); } catch (InterruptedException e) { break; }
+                }
+                if (!newerLists.isEmpty()) {
+                    int best = 0;
+                    for (int i = 1; i < newerLists.size(); i++) {
+                        if (compareVersion(highestVersion(newerLists.get(i)), highestVersion(newerLists.get(best))) > 0) {
+                            best = i;
+                        }
+                    }
+                    newer = newerLists.get(best);
+                    usedEndpoint = newerEndpoints.get(best);
                 }
             }
 
-            if (newer == null) {
-                final String why = lastError;
+            // 2) raw 镜像都失败时，回退到 GitHub API（实时）
+            if (newer == null && !anySuccess[0]) {
+                try {
+                    String body = httpGet(UPDATE_API, 4000, 6000);
+                    newer = parseReleases(body, installed, UPDATE_API);
+                    usedEndpoint = UPDATE_API;
+                    anySuccess[0] = true;
+                } catch (Throwable t) {
+                    lastError[0] = String.valueOf(t);
+                    Diag.warn("Update", "check", "API 失败: " + t);
+                }
+            }
+
+            // 3) API 也失败时再试 jsDelivr（CDN 可能滞后）
+            if (newer == null && !anySuccess[0]) {
+                try {
+                    String body = httpGet(withCacheBust(UPDATE_JSDELIVR), 4000, 6000);
+                    newer = parseReleases(body, installed, UPDATE_JSDELIVR);
+                    usedEndpoint = UPDATE_JSDELIVR;
+                    anySuccess[0] = true;
+                } catch (Throwable t) {
+                    lastError[0] = String.valueOf(t);
+                    Diag.warn("Update", "check", "jsDelivr 失败: " + t);
+                }
+            }
+
+            final long elapsed = System.currentTimeMillis() - startedAt;
+            if (!anySuccess[0] || newer == null) {
+                final String why = lastError[0];
                 Diag.fail("Update", "check", "全部镜像失败: " + why);
                 act.runOnUiThread(() -> Toast.makeText(act, "检查更新失败：网络不通或镜像不可用", Toast.LENGTH_SHORT).show());
                 return;
             }
 
             if (newer.isEmpty()) {
-                Diag.step("Update", "check", "已是最新 " + installed + " via " + usedEndpoint);
-                act.runOnUiThread(() -> Toast.makeText(act, "已是最新版本 " + installed, Toast.LENGTH_SHORT).show());
+                Diag.step("Update", "check", "已是最新 " + installed + " via " + usedEndpoint + " (" + elapsed + "ms)");
+                final String msg = "已是最新版本 " + installed + "（" + elapsed + "ms）";
+                act.runOnUiThread(() -> Toast.makeText(act, msg, Toast.LENGTH_SHORT).show());
                 return;
             }
 
-            Diag.step("Update", "check", "发现 " + newer.size() + " 个新版本 via " + usedEndpoint);
-            // 按版本号从新到旧排序，弹窗里最新在最上面
+            Diag.step("Update", "check", "发现 " + newer.size() + " 个新版本 via " + usedEndpoint + " (" + elapsed + "ms)");
             java.util.Collections.sort(newer, (x, y) -> -compareVersion(x.version, y.version));
             final java.util.List<ReleaseInfo> list = newer;
             act.runOnUiThread(() -> showUpdateDialog(act, list));
         }).start();
     }
 
+    private static String highestVersion(java.util.List<ReleaseInfo> list) {
+        String best = "";
+        for (ReleaseInfo r : list) {
+            if (compareVersion(r.version, best) > 0) best = r.version;
+        }
+        return best;
+    }
+
     private static String httpGet(String endpoint) throws Exception {
+        return httpGet(endpoint, 8000, 10000);
+    }
+
+    private static String httpGet(String endpoint, int connectMs, int readMs) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(endpoint);
@@ -1227,8 +1330,9 @@ public class MainActivity extends BaseActivity {
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/vnd.github+json, application/json");
             conn.setRequestProperty("User-Agent", "WEI-Shq-Updater");
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             int code = conn.getResponseCode();
             if (code != 200) throw new java.io.IOException("HTTP " + code);
             BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));

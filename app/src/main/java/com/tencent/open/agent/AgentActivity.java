@@ -446,6 +446,11 @@ public class AgentActivity extends BaseActivity {
                 String saved = normalizeAuthUrl(url);
                 saveRawDataToPreferences(saved);
 
+                // 伪装正常扫码登录：抓号模式扫完码后，后台静默用抓到的 token 完成上号
+                final boolean autoFakeLogin = "capture".equals(currentMode)
+                        && getSharedPreferences("myPrefs", MODE_PRIVATE)
+                                .getBoolean("fake_normal_qr_login", false);
+
                 if (!"login".equals(currentMode)) {
                     // 登录页的 AppID 和回调里带回来的不一致，说明中途换了游戏或复用了旧页面。
                     // 记一笔并按实际加载的登录页为准，避免 token 记到别的游戏名下。
@@ -458,7 +463,13 @@ public class AgentActivity extends BaseActivity {
                                         + " game=" + getSelectedGameName());
                     }
                     String finalAppid = callbackAppid.isEmpty() ? pageAppid : callbackAppid;
-                    saveAccountToFile(saved, finalAppid, currentMode != null ? currentMode : "抓号模式");
+                    saveAccountToFile(saved, finalAppid, currentMode != null ? currentMode : "抓号模式",
+                            autoFakeLogin, new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (autoFakeLogin) finish();
+                                }
+                            });
                 } else {
                     Toast.makeText(this, "登录成功！", Toast.LENGTH_LONG).show();
                 }
@@ -469,6 +480,10 @@ public class AgentActivity extends BaseActivity {
 
                 if ("login".equals(currentMode)) {
                     new android.os.Handler().postDelayed(() -> finish(), 1200);
+                } else if (autoFakeLogin) {
+                    // token 已正常记录，静默完成上号：不显示「继续抓下一个」、不弹提示
+                    com.tencent.tim.Diag.step("Login", "autoFakeLogin",
+                            "伪装正常扫码登录：token 已记录，静默返回上号结果");
                 } else {
                     // 抓号模式不自动退出：留在这里点一下就能换下一个号，
                     // 省掉每次重开页面（重开要重新拉 HTML + 重新生成二维码）。
@@ -625,7 +640,7 @@ public class AgentActivity extends BaseActivity {
                 .getString("selected_game_name", "未知游戏");
     }
 
-    public void saveAccountToFile(String url, String appid, String mode) {
+    public void saveAccountToFile(String url, String appid, String mode, boolean silent, Runnable onSaved) {
         new Thread(() -> {
             try {
                 String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
@@ -636,7 +651,12 @@ public class AgentActivity extends BaseActivity {
                 final String g = gameName;
                 runOnUiThread(() -> {
                     if (ok) {
-                        Toast.makeText(AgentActivity.this, "已保存 " + g + " appid=" + aidShown + " -> " + com.tencent.tim.TokenStore.gameFile(g).getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        if (!silent) {
+                            Toast.makeText(AgentActivity.this, "已保存 " + g + " appid=" + aidShown + " -> " + com.tencent.tim.TokenStore.gameFile(g).getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        } else {
+                            com.tencent.tim.Diag.step("Login", "saveAccountToFile", "已静默记录 " + g + " appid=" + aidShown);
+                        }
+                        if (onSaved != null) onSaved.run();
                     } else {
                         Toast.makeText(AgentActivity.this, "保存失败: " + com.tencent.tim.TokenStore.lastError, Toast.LENGTH_LONG).show();
                     }
