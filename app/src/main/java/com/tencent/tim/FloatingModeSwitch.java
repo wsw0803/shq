@@ -2,11 +2,13 @@ package com.tencent.tim;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -32,6 +34,9 @@ public class FloatingModeSwitch {
 
     private static final String MODE_CAPTURE = "capture";
     private static final String MODE_LOGIN = "login";
+    private static final String PREF_NAME = "myPrefs";
+    private static final String KEY_BALL_X = "mode_ball_x";
+    private static final String KEY_BALL_Y = "mode_ball_y";
 
     private final Activity activity;
     private final Listener listener;
@@ -94,6 +99,7 @@ public class FloatingModeSwitch {
     }
 
     public void dismiss() {
+        savePosition();
         try {
             if (dialog != null && dialog.isShowing()) dialog.dismiss();
         } catch (Throwable ignored) {
@@ -113,7 +119,7 @@ public class FloatingModeSwitch {
         ballView.setGravity(Gravity.CENTER);
         ballView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         ballView.setTypeface(Typeface.DEFAULT_BOLD);
-        ballView.setTextColor(Color.parseColor("#F7F8FA"));
+        ballView.setTextColor(Color.BLACK);
         ballView.setIncludeFontPadding(false);
         ballView.setBackground(makeBall(density));
         ballView.setClickable(false);
@@ -143,6 +149,7 @@ public class FloatingModeSwitch {
                     case MotionEvent.ACTION_UP:
                         boolean wasDragging = dragging;
                         dragging = false;
+                        savePosition();
                         if (!wasDragging && listener != null) {
                             String target = MODE_CAPTURE.equals(currentMode) ? MODE_LOGIN : MODE_CAPTURE;
                             listener.onModeSelected(target);
@@ -150,6 +157,7 @@ public class FloatingModeSwitch {
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         dragging = false;
+                        savePosition();
                         return true;
                     default:
                         return false;
@@ -172,12 +180,20 @@ public class FloatingModeSwitch {
             attrs.format = PixelFormat.TRANSLUCENT;
             attrs.dimAmount = 0f;
             attrs.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             viewWidth = ballSize;
             viewHeight = ballSize;
-            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-            attrs.x = Math.max(0, dm.widthPixels - ballSize - dp12);
-            attrs.y = dp64;
+            int[] screen = screenSize();
+            int defX = Math.max(0, screen[0] - ballSize - dp12);
+            int defY = Math.min(dp64, Math.max(0, screen[1] - ballSize));
+            android.content.SharedPreferences sp =
+                    activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            int sx = sp.getInt(KEY_BALL_X, defX);
+            int sy = sp.getInt(KEY_BALL_Y, defY);
+            attrs.x = Math.min(Math.max(sx, 0), Math.max(0, screen[0] - ballSize));
+            attrs.y = Math.min(Math.max(sy, 0), Math.max(0, screen[1] - ballSize));
             window.setAttributes(attrs);
             lp = attrs;
         }
@@ -204,9 +220,9 @@ public class FloatingModeSwitch {
 
     private void moveTo(int x, int y) {
         if (lp == null || window == null) return;
-        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        int maxX = Math.max(0, dm.widthPixels - viewWidth);
-        int maxY = Math.max(0, dm.heightPixels - viewHeight);
+        int[] screen = screenSize();
+        int maxX = Math.max(0, screen[0] - viewWidth);
+        int maxY = Math.max(0, screen[1] - viewHeight);
         lp.x = Math.min(Math.max(x, 0), maxX);
         lp.y = Math.min(Math.max(y, 0), maxY);
         try {
@@ -215,16 +231,43 @@ public class FloatingModeSwitch {
         }
     }
 
+    /** 取真实屏幕宽高（含状态栏 / 导航栏），用于小球全屏自由拖动。 */
+    private int[] screenSize() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                android.graphics.Rect b = activity.getWindowManager().getCurrentWindowMetrics().getBounds();
+                if (b.width() > 0 && b.height() > 0) {
+                    return new int[]{b.width(), b.height()};
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        DisplayMetrics dm = new DisplayMetrics();
+        activity.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        return new int[]{dm.widthPixels, dm.heightPixels};
+    }
+
+    private void savePosition() {
+        if (lp == null) return;
+        try {
+            activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                    .putInt(KEY_BALL_X, lp.x)
+                    .putInt(KEY_BALL_Y, lp.y)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void adjustToScreen() {
         if (window == null || lp == null || dialog == null || !dialog.isShowing()) return;
         View decor = window.getDecorView();
-        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        int[] screen = screenSize();
         if (decor != null) {
             if (decor.getWidth() > 0) viewWidth = decor.getWidth();
             if (decor.getHeight() > 0) viewHeight = decor.getHeight();
         }
-        int maxX = Math.max(0, dm.widthPixels - viewWidth);
-        int maxY = Math.max(0, dm.heightPixels - viewHeight);
+        int maxX = Math.max(0, screen[0] - viewWidth);
+        int maxY = Math.max(0, screen[1] - viewHeight);
         int x = Math.min(Math.max(lp.x, 0), maxX);
         int y = Math.min(Math.max(lp.y, 0), maxY);
         if (x != lp.x || y != lp.y) {
