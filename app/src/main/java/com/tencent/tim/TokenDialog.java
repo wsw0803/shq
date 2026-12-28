@@ -288,6 +288,16 @@ public class TokenDialog {
         try { TokenStore.cleanEmptyFiles(); } catch (Throwable _t) {}
         if (c == null) return;
         final OnPick cb = pick;
+        final android.app.Activity hostActivity = (c instanceof android.app.Activity) ? (android.app.Activity) c : null;
+        final int previousOrientation = hostActivity != null
+                ? hostActivity.getRequestedOrientation()
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        if (hostActivity != null) {
+            try {
+                hostActivity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            } catch (Throwable ignored) {
+            }
+        }
         final Dialog dlg = new Dialog(c);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final LinearLayout root = new LinearLayout(c);
@@ -432,13 +442,31 @@ public class TokenDialog {
         });
         root.addView(close);
 
-        dlg.setContentView(root);
+        final android.widget.FrameLayout page = new android.widget.FrameLayout(c);
+        int outer = dp(c, 14);
+        page.setPadding(outer, outer, outer, outer);
+        page.addView(root, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        dlg.setContentView(page);
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (hostActivity != null) {
+                    try {
+                        hostActivity.setRequestedOrientation(previousOrientation);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
             WindowManager.LayoutParams wp = w.getAttributes();
-            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.92f);
-            wp.height = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.78f);
+            wp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            wp.height = WindowManager.LayoutParams.MATCH_PARENT;
+            wp.dimAmount = 0f;
             w.setAttributes(wp);
         }
         dlg.show();
@@ -459,7 +487,36 @@ public class TokenDialog {
             box.addView(empty);
             return;
         }
-        for (TokenStore.Entry e : list) box.addView(card(c, e, cb, dlg));
+        int gap = dp(c, 8);
+        LinearLayout gridRow = null;
+        for (int i = 0; i < list.size(); i++) {
+            TokenStore.Entry e = list.get(i);
+            if (i % 2 == 0) {
+                gridRow = new LinearLayout(c);
+                gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = gap;
+                box.addView(gridRow, rlp);
+            }
+            View cv = card(c, e, cb, dlg);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 2 == 0) {
+                clp.rightMargin = gap / 2;
+            } else {
+                clp.leftMargin = gap / 2;
+            }
+            cv.setLayoutParams(clp);
+            gridRow.addView(cv);
+            if (i % 2 == 1) gridRow = null;
+        }
+        if (gridRow != null) {
+            View spacer = new View(c);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
+            slp.leftMargin = gap / 2;
+            gridRow.addView(spacer, slp);
+        }
     }
 
     private static View card(final Context c, final TokenStore.Entry e, final OnPick cb, final Dialog dlg) {
@@ -503,7 +560,7 @@ public class TokenDialog {
         copy.setText("复制本账号");
         copy.setTextColor(0xFF34D399);
         copy.setTextSize(12);
-        copy.setPadding(0, dp(c, 10), dp(c, 30), dp(c, 10));
+        copy.setPadding(0, dp(c, 10), dp(c, 12), dp(c, 10));
         copy.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { TokenStore.copy(e.game + "账号", segment(e), c); }
         });
@@ -513,7 +570,7 @@ public class TokenDialog {
         noteBtn.setText("备注");
         noteBtn.setTextColor(0xFFFBBF24);
         noteBtn.setTextSize(12);
-        noteBtn.setPadding(dp(c, 20), dp(c, 10), dp(c, 8), dp(c, 10));
+        noteBtn.setPadding(dp(c, 10), dp(c, 10), dp(c, 6), dp(c, 10));
         noteBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showNoteDialog(c, e, dlg, cb); }
         });
@@ -523,7 +580,7 @@ public class TokenDialog {
         del.setText("删除");
         del.setTextColor(0xFFF87171);
         del.setTextSize(12);
-        del.setPadding(dp(c, 20), dp(c, 10), dp(c, 8), dp(c, 10));
+        del.setPadding(dp(c, 10), dp(c, 10), dp(c, 6), dp(c, 10));
         del.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { confirmDelete(c, e, dlg, cb); }
         });
@@ -534,7 +591,7 @@ public class TokenDialog {
             use.setText("用此账号登录 →");
             use.setTextColor(0xFF22D3EE);
             use.setTextSize(12);
-            use.setPadding(dp(c, 20), dp(c, 10), 0, dp(c, 10));
+            use.setPadding(dp(c, 10), dp(c, 10), 0, dp(c, 10));
             use.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { dlg.dismiss(); cb.onPick(e); }
             });

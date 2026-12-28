@@ -48,6 +48,10 @@ android {
             // 打开 v1/v2 签名，保证各版本 Android 都能正常安装
             signingConfig.enableV1Signing = true
             signingConfig.enableV2Signing = true
+            // R8 裁剪代码 + 资源压缩，去掉未使用的依赖和资源
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
@@ -62,7 +66,7 @@ android {
     }
 
     buildFeatures {
-        viewBinding true
+        viewBinding false
     }
 
     packagingOptions {
@@ -80,8 +84,6 @@ android {
 dependencies {
     implementation libs.androidx.core
     implementation libs.androidx.appcompat
-    implementation libs.material
-    implementation libs.androidx.constraintlayout
 
     // DocumentFile 依赖
     implementation 'androidx.documentfile:documentfile:1.0.1'

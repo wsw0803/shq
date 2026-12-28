@@ -189,7 +189,7 @@ public class SettingsActivity extends BaseActivity {
 
     /**
      * 诊断日志弹窗：直接把最近 400 行贴出来，可一键复制发给别人。
-     * 覆盖范围见 Diag 的注释——登录四层捕获、看门狗、WebView 错误、云端列表、root 写入、崩溃。
+     * 覆盖范围见 Diag 的注释——登录四层捕获、看门狗、WebView 错误、游戏列表、root 写入、崩溃。
      */
     private void showDiagDialog() {
         final String text = Diag.tail(400);

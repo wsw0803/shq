@@ -46,15 +46,12 @@ public class MainActivity extends BaseActivity {
     private static final String PREF_NAME = "myPrefs";
     private static final String SELECTED_GAME_NAME_KEY = "selected_game_name";
     private static final String SELECTED_GAME_URL_KEY = "selected_game_url";
-    private static final String GAME_LIST_URL = "https://iappht.sslqq.cn/user/getFile.php?fid=7487";
     private static final String PTLOGIN_BASE = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?pt_enable_pwd=1&appid=716027609&pt_3rd_aid=%s&daid=381&pt_skey_valid=0&style=35&force_qr=1&autorefresh=1&s_url=http://connect.qq.com&refer_cgi=m_authorize&ucheck=1&fall_to_wv=1&status_os=0&redirect_uri=auth://tauth.qq.com/&client_id=%s&pf=openmobile_web&response_type=token&scope=all&sdkp=a&sdkv=3.5.14&sign=0&status_machine=0&switch=1&time=0&loginfrom=add&h5sig=0&loginty=6";
     private static final String KEY_SYNCED_DATA = "synced_data";
-    private static final String KEY_CLOUD_APPID_ENABLED = "cloud_appid_enabled";
     private static final String KEY_STORAGE_URI = "storage_uri";
 
     /**
-     * 内置 AppID 列表（与云端 getFile.php 校验过的一致数据）。
-     * 作用：云端拉不到、本地缓存又是空的时候，仍然有合法 AppID 可用，
+     * 内置本地 AppID 列表：不再依赖云端，本地缓存为空时直接使用这份数据，
      * 不会退化到「加载一条 client_id 为空的登录地址」→「无法获取appid」→ 一直转圈。
      */
     private static final String[][] BUILTIN_GAMES = new String[][]{
@@ -94,7 +91,6 @@ public class MainActivity extends BaseActivity {
     private RadioButton radioCaptureMode;
     private RadioButton radioLoginMode;
     private Button selectGameButton;
-    private Button cloudAppidButton;
     private Button startButton;
     private Button hideButton;
     private Button showButton;
@@ -282,7 +278,6 @@ public class MainActivity extends BaseActivity {
         radioCaptureMode = findViewById(R.id.radio_capture_mode);
         radioLoginMode = findViewById(R.id.radio_login_mode);
         selectGameButton = findViewById(R.id.btn_select_game);
-        cloudAppidButton = findViewById(R.id.btn_cloud_appid);
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
         showButton = findViewById(R.id.btn_show);
@@ -301,10 +296,6 @@ public class MainActivity extends BaseActivity {
         setLogExpanded(com.tencent.tim.Ui.prefs(this).getBoolean("log_expanded", false));
 
         updateSelectGameButtonText();
-        if (cloudAppidButton != null) {
-            cloudAppidButton.setOnClickListener(v -> toggleCloudAppid());
-        }
-        updateCloudAppidButton();
         updateStorageStatus();
         android.widget.Button viewToken = findViewById(R.id.btn_view_token);
         if (viewToken != null) {
@@ -931,266 +922,110 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    private boolean isCloudAppidEnabled() {
-        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_CLOUD_APPID_ENABLED, true);
-    }
-
-    private void updateCloudAppidButton() {
-        if (cloudAppidButton == null) return;
-        cloudAppidButton.setText(isCloudAppidEnabled() ? "云端AppID: 开启" : "云端AppID: 关闭 仅本地缓存");
-    }
-
-    private void toggleCloudAppid() {
-        boolean next = !isCloudAppidEnabled();
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_CLOUD_APPID_ENABLED, next).apply();
-        updateCloudAppidButton();
-        if (next) {
-            getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_SYNCED_DATA).apply();
-            gameList.clear();
-            addLog("[云端] 已开启 缓存已清空 拉取云端");
-            loadGameList();
-            loadGameListFromServer();
-        } else {
-            overwriteLocalFromList();
-            gameList.clear();
-            addLog("[云端] 已关闭 本地缓存已覆盖 仅用本地");
-            loadGameList();
-        }
-    }
+    /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
+    private static final String[] GAME_LIST_MIRRORS = {
+            "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/games.txt",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/wsw0803/shq/main/release/games.txt",
+            "https://raw.githubusercontent.com/wsw0803/shq/main/release/games.txt"
+    };
 
     private void refreshGameList() {
-        // 先用本地缓存 / 内置列表把界面撑起来，云端列表放到后台刷新，
-        // 避免云端超时时选择游戏界面长时间空白。
+        // 先用本地缓存 / 内置 AppID 列表撑住界面，再从 GitHub 仓库镜像后台刷新
+        addLog("[本地] 加载本地 AppID 列表");
         loadGameList();
-        if (isCloudAppidEnabled()) {
-            loadGameListFromServer();
-        } else {
-            addLog("[云端] 已关闭 启动只加载本地缓存");
-        }
+        loadGameListFromRepo();
     }
 
-    private void overwriteLocalFromList() {
-        if (gameList.isEmpty()) { addLog("[local] 列表为空 保留原缓存"); return; }
-        java.util.HashSet<String> seen = new java.util.HashSet<String>();
-        StringBuilder sb = new StringBuilder();
-        for (GameItem it : gameList) {
-            String appid = extractAppid(it.url);
-            if (appid == null || appid.isEmpty()) continue;
-            if (!seen.add(appid)) continue;
-            if (sb.length() > 0) sb.append(";");
-            sb.append(it.name).append("|").append(appid);
-        }
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putString(KEY_SYNCED_DATA, sb.toString()).apply();
-        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        addLog("[local] 缓存已覆盖: " + seen.size());
-    }
-
-    private String buildLocalUrl(String appid) {
-        return String.format(PTLOGIN_BASE, appid, appid);
-    }
-
-    private void syncToLocal(java.util.List<GameItem> items) {
-        if (items == null || items.isEmpty()) return;
-        java.util.HashSet<String> seen = new java.util.HashSet<String>();
-        StringBuilder sb = new StringBuilder();
-        for (GameItem it : items) {
-            String appid = extractAppid(it.url);
-            if (appid == null || appid.isEmpty()) continue;
-            if (!seen.add(appid)) continue;
-            if (sb.length() > 0) sb.append(";");
-            sb.append(it.name).append("|").append(appid);
-        }
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putString(KEY_SYNCED_DATA, sb.toString()).apply();
-        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        addLog("[sync] cache overwritten: " + seen.size());
-    }
-
-    /** 诊断用：把响应裁成一行片段，日志里能直接看出服务端返回了什么。 */
-    private static String preview(String s, int max) {
-        if (s == null) return "null";
-        String one = s.replace('\n', ' ').replace('\r', ' ').trim();
-        return one.length() <= max ? one : one.substring(0, max) + "…";
-    }
-
-    private String extractAppid(String url) {
-        if (url == null) return null;
-        Matcher m = Pattern.compile("client_id=([0-9]+)").matcher(url);
-        return m.find() ? m.group(1) : null;
-    }
-
-    private void loadGameList() {
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
-        gameList.clear();
-        String synced = p.getString(KEY_SYNCED_DATA, "");
-        java.util.HashSet<String> seen = new java.util.HashSet<>();
-        for (String line : synced.split(";")) {
-            int i = line.indexOf("|");
-            if (i <= 0) continue;
-            String name = line.substring(0, i);
-            String appid = line.substring(i + 1);
-            if (!com.tencent.tim.TokenStore.isNumericAppid(appid)) continue;
-            if (!seen.add(appid)) continue;
-            gameList.add(new GameItem("", name, buildLocalUrl(appid)));
-        }
-        if (gameList.isEmpty()) {
-            addLog("[local] 缓存为空 使用内置 AppID 列表");
-            StringBuilder sb = new StringBuilder();
-            for (String[] g : BUILTIN_GAMES) {
-                if (!seen.add(g[1])) continue;
-                gameList.add(new GameItem("", g[0], buildLocalUrl(g[1])));
-                if (sb.length() > 0) sb.append(";");
-                sb.append(g[0]).append("|").append(g[1]);
-            }
-            p.edit().putString(KEY_SYNCED_DATA, sb.toString()).apply();
-            try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        }
-        addLog("[local] games: " + gameList.size());
-        ensureValidSelection();
-    }
-
-    /** 保证「当前选中游戏」的 URL 里带的是合法数字 AppID，否则换成列表第一个。 */
-    private void ensureValidSelection() {
-        if (gameList.isEmpty()) return;
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
-        String saved = p.getString(SELECTED_GAME_URL_KEY, "");
-        if (!com.tencent.tim.TokenStore.sanitizeLoginUrl(saved).isEmpty()) {
-            if (selectedGameName == null || selectedGameName.isEmpty()) {
-                String name = com.tencent.tim.TokenStore.gameOfUrl(saved);
-                if (name != null && !name.isEmpty()) {
-                    saveSelectedGame(name, com.tencent.tim.TokenStore.sanitizeLoginUrl(saved));
-                    return;
-                }
-            }
-            return;
-        }
-        GameItem first = gameList.get(0);
-        saveSelectedGame(first.name, first.url);
-        addLog("[游戏] 已自动选择: " + first.name);
-    }
-
-    private void loadGameListFromServer() {
-        addLog("[网络] 正在加载游戏列表...");
+    private void loadGameListFromRepo() {
+        addLog("[镜像] 正在拉取游戏列表...");
         new Thread(() -> {
-            String response = "";
+            String body = null;
             String lastError = "";
-            for (int attempt = 1; attempt <= 2 && response.isEmpty(); attempt++) {
-                HttpURLConnection connection = null;
+            for (String mirror : GAME_LIST_MIRRORS) {
+                java.net.HttpURLConnection connection = null;
                 try {
-                    connection = (HttpURLConnection) new URL(GAME_LIST_URL).openConnection();
+                    connection = (java.net.HttpURLConnection) new java.net.URL(mirror).openConnection();
                     connection.setRequestMethod("GET");
-                    connection.setConnectTimeout(3500);
+                    connection.setConnectTimeout(4000);
                     connection.setReadTimeout(5000);
                     connection.setInstanceFollowRedirects(true);
                     connection.setRequestProperty("User-Agent",
                             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
-                    connection.setRequestProperty("Accept", "*/*");
-
+                    connection.setRequestProperty("Accept", "text/plain, */*");
                     int code = connection.getResponseCode();
                     if (code == 200) {
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
+                        BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(connection.getInputStream(), "UTF-8"));
                         StringBuilder sb = new StringBuilder();
                         String line;
-                        while ((line = reader.readLine()) != null) {
-                            sb.append(line);
-                        }
+                        while ((line = reader.readLine()) != null) sb.append(line).append("\n");
                         reader.close();
-                        response = sb.toString();
-                        addLog("[网络] 游戏列表加载成功");
+                        String text = sb.toString().trim();
+                        if (!text.isEmpty()) {
+                            body = text;
+                            addLog("[镜像] 游戏列表拉取成功");
+                            break;
+                        }
+                        lastError = "空内容";
                     } else {
                         lastError = "HTTP " + code;
-                        addLog("[云端] 游戏列表 HTTP " + code + " (第" + attempt + "次)");
                     }
-                    connection.disconnect();
                 } catch (Exception e) {
                     lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
-                    addLog("[云端] 游戏列表拉取失败(第" + attempt + "次): " + lastError);
+                } finally {
                     if (connection != null) {
                         try { connection.disconnect(); } catch (Throwable ignored) {}
                     }
-                    if (attempt < 2) {
-                        try { Thread.sleep(500L); } catch (InterruptedException ignored) {}
-                    }
                 }
             }
-
-            final String finalResponse = response;
+            final String finalBody = body;
             final String finalError = lastError;
             runOnUiThread(() -> {
-                if (finalResponse.isEmpty()) {
-                    com.tencent.tim.Diag.warn("GameList", "loadGameListFromServer",
-                            "云端列表拉取失败，继续使用本地/内置列表: " + finalError);
-                    addLog("[云端] 列表拉取失败，使用本地/内置列表");
-                    if (gameList.isEmpty()) loadGameList();
+                if (finalBody == null) {
+                    com.tencent.tim.Diag.warn("GameList", "loadGameListFromRepo",
+                            "镜像列表拉取失败，继续使用本地/内置列表: " + finalError);
+                    addLog("[镜像] 拉取失败，继续使用本地/内置列表");
                     return;
                 }
-                parseGameData(finalResponse);
+                applyGameListText(finalBody);
             });
         }).start();
     }
 
-    public void parseGameData(String data) {
-        if (data == null || data.isEmpty()) {
-            com.tencent.tim.Diag.warn("GameList", "parseGameData", "云端响应为空，使用本地/内置列表");
-            addLog("[云端] 列表不可用，使用本地列表");
-            if (gameList.isEmpty()) loadGameList();
+    /** 解析 release/games.txt：每行「名称|appid」，# 开头为注释。 */
+    private void applyGameListText(String text) {
+        java.util.List<GameItem> parsed = new java.util.ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        StringBuilder cache = new StringBuilder();
+        for (String raw : text.split("\r?\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int sep = line.indexOf('|');
+            if (sep <= 0) continue;
+            String name = line.substring(0, sep).trim();
+            String appid = line.substring(sep + 1).trim();
+            if (name.isEmpty() || !com.tencent.tim.TokenStore.isNumericAppid(appid)) continue;
+            if (!seen.add(appid)) continue;
+            parsed.add(new GameItem("", name, buildLocalUrl(appid)));
+            if (cache.length() > 0) cache.append(";");
+            cache.append(name).append("|").append(appid);
+        }
+        if (parsed.isEmpty()) {
+            com.tencent.tim.Diag.warn("GameList", "applyGameListText", "镜像列表格式无效，继续使用本地/内置列表");
+            addLog("[镜像] 列表格式无效，继续使用本地/内置列表");
             return;
         }
-
-        // DOTALL：服务端如果一条游戏记录里带了换行，原来的写法会整条匹配不到，
-        // 配合下面的兼容解析虽然能救回来，但名称/图标会错位。这里让 . 也能吃掉换行。
-        Pattern pattern = Pattern.compile("图标：(.*?)；名称：(.*?)；链接：〖链接(.*?)〗；", Pattern.DOTALL);
-        Matcher matcher = pattern.matcher(data);
-        java.util.List<GameItem> cloudParsed = new java.util.ArrayList<GameItem>();
-
-        while (matcher.find()) {
-            if (extractAppid(matcher.group(3).trim()) == null) continue;
-            GameItem item = new GameItem(
-                    matcher.group(1).trim(),
-                    matcher.group(2).trim(),
-                    matcher.group(3).trim()
-            );
-            cloudParsed.add(item);
-        }
-
-        // 兜底解析：服务端格式一变，上面的整齐正则就会一条都匹配不到。
-        // 这里退化成「名称：X」与「client_id=N」按出现顺序配对，尽量别让列表变空。
-        if (cloudParsed.isEmpty()) {
-            java.util.List<String> names = new java.util.ArrayList<String>();
-            Matcher nm = Pattern.compile("名称[：:]([^；;\\n]{1,40})").matcher(data);
-            while (nm.find()) names.add(nm.group(1).trim());
-            java.util.List<String> ids = new java.util.ArrayList<String>();
-            Matcher im = Pattern.compile("client_id=([0-9]{1,12})(?![0-9])").matcher(data);
-            while (im.find()) ids.add(im.group(1));
-            int n = Math.min(names.size(), ids.size());
-            for (int i = 0; i < n; i++) {
-                cloudParsed.add(new GameItem("", names.get(i), buildLocalUrl(ids.get(i))));
-            }
-            if (n > 0) addLog("[游戏] 兼容解析: " + n);
-        }
-
-        if (cloudParsed.isEmpty()) {
-            com.tencent.tim.Diag.fail("GameList", "parseGameData",
-                    "主正则与兼容正则都解析不到游戏；响应长度=" + data.length() + " 前 200 字=" + preview(data, 200));
-        }
-
-        syncToLocal(cloudParsed);
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .putString(KEY_SYNCED_DATA, cache.toString()).apply();
+        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
         gameList.clear();
-        java.util.HashSet<String> seenIds = new java.util.HashSet<String>();
-        for (GameItem it : cloudParsed) {
-            String aid = extractAppid(it.url);
-            if (aid != null && !seenIds.add(aid)) continue;
-            gameList.add(it);
-        }
-        addLog("[游戏] 加载到 " + gameList.size() + " 个游戏");
-        addLog("[游戏] 云端解析: " + cloudParsed.size());
-
-        if (gameList.isEmpty()) {
-            com.tencent.tim.Diag.warn("GameList", "parseGameData", "云端解析出 " + cloudParsed.size() + " 条但没有可用 AppID，回退本地/内置");
-            addLog("[云端] 没有可用 AppID，回退本地/内置");
-            loadGameList();
-            return;
-        }
+        gameList.addAll(parsed);
+        addLog("[镜像] 已更新 " + gameList.size() + " 个游戏");
         ensureValidSelection();
+    }
+
+    private String buildLocalUrl(String appid) {
+        return String.format(PTLOGIN_BASE, appid, appid);
     }
 
     public void hidePackage(String packageName) throws IOException {
