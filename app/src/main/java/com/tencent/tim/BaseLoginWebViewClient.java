@@ -54,6 +54,8 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     private boolean watchdogFired = false;
     private boolean appidErrorNotified = false;
     private boolean qrSwitchedNotified = false;
+    /** 切换模式 / 退出页面后置位：之后迟到的 JS 回调一律不再当作登录结果。 */
+    private volatile boolean cancelled = false;
     private static final String QR_ON = "QR_ON";
     private static final String QR_SWITCHED = "QR_SWITCHED";
     private WebView qrView;
@@ -106,7 +108,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     private final Runnable watchdog = new Runnable() {
         @Override
         public void run() {
-            if (tokenGot || watchdogFired) return;
+            if (cancelled || tokenGot || watchdogFired) return;
             watchdogFired = true;
             com.tencent.tim.Diag.fail("Login", "watchdog.90s", "90 秒未捕获 token，将重载一次；url=" + lastUrlForDiag());
             toast("登录页 90 秒内没有返回结果，已自动重载一次");
@@ -177,10 +179,27 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     /**
+     * 切换模式 / 销毁页面前调用：停掉所有还在排队的看门狗、扫码守卫和健康检查，
+     * 之后即使有迟到的 JS 回调也不再投递 token，避免旧模式的回调打断新模式。
+     */
+    public void cancelPending() {
+        cancelled = true;
+        try {
+            handler.removeCallbacksAndMessages(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (chrome != null) chrome.closePopup();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
      * 统一的 token 投递口。返回 true 表示这个 URL 已被当作登录结果处理过。
      */
     protected final boolean deliver(WebView view, String url) {
         if (!isTokenUrl(url)) return false;
+        if (cancelled) return true;
         synchronized (this) {
             long now = System.currentTimeMillis();
             if (url.equals(lastTokenUrl) && (now - lastTokenAt) < 8000L) return true;
@@ -211,6 +230,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
                 view.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (cancelled) return;
                         try {
                             activity.performLogin(token);
                         } catch (Throwable t) {
@@ -223,6 +243,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (cancelled) return;
                         try {
                             activity.performLogin(token);
                         } catch (Throwable t) {
@@ -297,7 +318,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
 
     /** 页面加载完后按几个时间点做健康检查：QQ 的错误提示是异步画出来的。 */
     private void scheduleHealthChecks(final WebView view) {
-        if (view == null) return;
+        if (cancelled || view == null) return;
         final long[] delays = new long[]{1500L, 4000L, 8000L, 15000L};
         for (int i = 0; i < delays.length; i++) {
             final long d = delays[i];
@@ -314,7 +335,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     private void checkHealth(final WebView view) {
-        if (view == null || tokenGot || appidErrorNotified) return;
+        if (cancelled || view == null || tokenGot || appidErrorNotified) return;
         try {
             view.evaluateJavascript(HEALTH_JS, new android.webkit.ValueCallback<String>() {
                 @Override
@@ -335,7 +356,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
      * 扫码面板稳住了就降频，不再反复刷日志。
      */
     private void scheduleQrGuard(final WebView view) {
-        if (view == null) return;
+        if (cancelled || view == null) return;
         qrView = view;
         qrTicks = 0;
         qrState = "";
@@ -350,7 +371,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         @Override
         public void run() {
             WebView v = qrView;
-            if (v == null || tokenGot) return;
+            if (cancelled || v == null || tokenGot) return;
             if (qrTicks > 120) return;   // 两分钟后彻底收手，不做无谓的 JS 调用
             qrTicks++;
             applyQrGuard(v);
@@ -370,7 +391,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     };
 
     private void applyQrGuard(final WebView view) {
-        if (view == null || tokenGot) return;
+        if (cancelled || view == null || tokenGot) return;
         try {
             view.evaluateJavascript(QR_GUARD_JS, new android.webkit.ValueCallback<String>() {
                 @Override
@@ -383,7 +404,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     private void onQrGuardResult(String raw) {
-        if (raw == null) return;
+        if (cancelled || raw == null) return;
         String v = raw.trim();
         if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
             v = v.substring(1, v.length() - 1);
@@ -418,7 +439,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     private void onHealthResult(WebView view, String raw) {
-        if (raw == null || tokenGot) return;
+        if (cancelled || raw == null || tokenGot) return;
         String v = raw.trim();
         if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
             v = v.substring(1, v.length() - 1);
@@ -454,7 +475,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     private void startWatchdog(WebView view) {
-        if (view == null || tokenGot) return;
+        if (cancelled || view == null || tokenGot) return;
         if (watchdogFired) return;
         try {
             handler.removeCallbacks(watchdog);

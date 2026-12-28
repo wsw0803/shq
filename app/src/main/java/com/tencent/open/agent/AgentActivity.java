@@ -55,6 +55,7 @@ public class AgentActivity extends BaseActivity {
 
     private String currentMode;
     private Window mWindow;
+    private com.tencent.tim.FloatingModeSwitch modeSwitch;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -167,6 +168,18 @@ public class AgentActivity extends BaseActivity {
         }
     }
 
+    @Override
+    protected void onDestroy() {
+        if (modeSwitch != null) {
+            try { modeSwitch.dismiss(); } catch (Throwable ignored) {}
+            modeSwitch = null;
+        }
+        if (loginClient != null) {
+            try { loginClient.cancelPending(); } catch (Throwable ignored) {}
+        }
+        super.onDestroy();
+    }
+
     private void setupLoginMode() {
         try {
             // 上号模式：显示状态栏，设置状态栏颜色
@@ -191,6 +204,7 @@ public class AgentActivity extends BaseActivity {
             if (manualLoginButton != null) {
                 manualLoginButton.setOnClickListener(v -> performLogin(plainText.getText().toString()));
             }
+            updateModeSwitch("login");
         } catch (Exception e) {
             e.printStackTrace();
             Toast.makeText(this, "启动失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
@@ -220,6 +234,7 @@ public class AgentActivity extends BaseActivity {
             // 进抓号页先清一次：否则上一个号还登着，QQ 会直接放行、连码都不弹
             clearLoginState();
             loadLoginPage();
+            updateModeSwitch("capture");
         } catch (Exception e) {
             e.printStackTrace();
             Toast.makeText(this, "启动抓号模式失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
@@ -248,10 +263,77 @@ public class AgentActivity extends BaseActivity {
 
             // 挂机模式不清登录态：清了等于把正在挂的号踢下线
             loadLoginPage();
+            updateModeSwitch("hang_up");
         } catch (Exception e) {
             e.printStackTrace();
             Toast.makeText(this, "启动挂机模式失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
             finish();
+        }
+    }
+
+    /** 抓号/上号页面显示悬浮切换窗；挂机模式不显示。 */
+    private void updateModeSwitch(String mode) {
+        try {
+            if ("login".equals(mode) || "capture".equals(mode)) {
+                if (modeSwitch == null) {
+                    modeSwitch = new com.tencent.tim.FloatingModeSwitch(this,
+                            new com.tencent.tim.FloatingModeSwitch.Listener() {
+                                @Override
+                                public void onModeSelected(String targetMode) {
+                                    switchMode(targetMode);
+                                }
+                            });
+                }
+                modeSwitch.show(mode);
+            } else if (modeSwitch != null) {
+                modeSwitch.dismiss();
+                modeSwitch = null;
+            }
+        } catch (Throwable t) {
+            com.tencent.tim.Diag.fail("ModeSwitch", "updateModeSwitch", "悬浮窗显示失败", t);
+        }
+    }
+
+    /** 悬浮窗点击抓号/上号时，在当前页面内直接切换模式。 */
+    private void switchMode(String newMode) {
+        if (newMode == null || newMode.equals(currentMode)) return;
+        if (!"login".equals(newMode) && !"capture".equals(newMode)) return;
+        try {
+            getSharedPreferences("myPrefs", MODE_PRIVATE).edit()
+                    .putString("pd_key", newMode).apply();
+            stopCurrentLoginClient();
+            currentMode = newMode;
+            if ("login".equals(newMode)) {
+                setupLoginMode();
+            } else {
+                setupCaptureMode();
+            }
+            Toast.makeText(this, "已切换到" + ("login".equals(newMode) ? "上号模式" : "抓号模式"),
+                    Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            com.tencent.tim.Diag.fail("ModeSwitch", "switchMode", "切换模式失败: " + newMode, t);
+        }
+    }
+
+    /**
+     * 切换模式前停掉旧模式的 WebView 客户端。
+     *
+     * 旧 client 里还有看门狗、扫码守卫和 JS 桥在跑，不取消的话切到上号模式后
+     * 迟到的 token 回调会触发 performLogin，直接把页面关掉。
+     */
+    private void stopCurrentLoginClient() {
+        try {
+            if (loginClient != null) {
+                loginClient.cancelPending();
+                loginClient = null;
+            }
+            if (webView != null) {
+                webView.stopLoading();
+                webView.setWebViewClient(new android.webkit.WebViewClient());
+                webView.loadUrl("about:blank");
+            }
+        } catch (Throwable t) {
+            com.tencent.tim.Diag.fail("ModeSwitch", "stopCurrentLoginClient", "停止旧登录页失败", t);
         }
     }
 

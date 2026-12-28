@@ -5,6 +5,9 @@ import android.webkit.WebView;
 
 import com.tencent.open.agent.AgentActivity;
 
+import java.lang.ref.WeakReference;
+import java.util.WeakHashMap;
+
 /**
  * 页面侧的 token 探测器。
  *
@@ -55,13 +58,16 @@ public class LoginWebBridge {
             + "}catch(e){}"
             + "})();";
 
-    private final AgentActivity activity;
-    private final WebView view;
-    private final BaseLoginWebViewClient client;
+    /** 同一个 WebView 只注入一次接口；切换模式时更新当前 client，避免重复注入不生效。 */
+    private static final WeakHashMap<WebView, LoginWebBridge> BRIDGES = new WeakHashMap<>();
+
+    private volatile AgentActivity activity;
+    private final WeakReference<WebView> viewRef;
+    private volatile BaseLoginWebViewClient client;
 
     private LoginWebBridge(AgentActivity activity, WebView view, BaseLoginWebViewClient client) {
         this.activity = activity;
-        this.view = view;
+        this.viewRef = new WeakReference<>(view);
         this.client = client;
     }
 
@@ -71,8 +77,28 @@ public class LoginWebBridge {
             view.getSettings().setJavaScriptEnabled(true);
         } catch (Throwable ignored) {
         }
+        LoginWebBridge toAdd = null;
         try {
-            view.addJavascriptInterface(new LoginWebBridge(activity, view, client), "WeiLoginBridge");
+            synchronized (BRIDGES) {
+                LoginWebBridge b = BRIDGES.get(view);
+                if (b == null) {
+                    b = new LoginWebBridge(activity, view, client);
+                    BRIDGES.put(view, b);
+                    toAdd = b;
+                } else {
+                    b.activity = activity;
+                    b.client = client;
+                }
+            }
+            if (toAdd != null) {
+                try {
+                    view.addJavascriptInterface(toAdd, "WeiLoginBridge");
+                } catch (Throwable t) {
+                    synchronized (BRIDGES) {
+                        BRIDGES.remove(view);
+                    }
+                }
+            }
         } catch (Throwable ignored) {
         }
         inject(view);
@@ -94,13 +120,16 @@ public class LoginWebBridge {
     public void onUrl(String url) {
         if (url == null || url.isEmpty()) return;
         final String u = url;
-        if (!client.isTokenUrl(u)) return;
+        final BaseLoginWebViewClient c = client;
+        if (c == null || !c.isTokenUrl(u)) return;
+        final WebView view = viewRef.get();
+        if (view == null) return;
         try {
             view.post(new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        client.deliver(view, u);
+                        c.deliver(view, u);
                     } catch (Throwable ignored) {
                     }
                 }

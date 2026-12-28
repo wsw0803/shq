@@ -179,6 +179,27 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 在 AgentActivity 的悬浮窗里切换过模式后，回到主界面同步选中态
+        try {
+            String mode = getSharedPreferences(PREF_NAME, MODE_PRIVATE).getString("pd_key", "capture");
+            RadioButton target;
+            if ("login".equals(mode)) {
+                target = radioLoginMode;
+            } else if ("hang_up".equals(mode)) {
+                target = radioHangUpMode;
+            } else {
+                target = radioCaptureMode;
+            }
+            if (target != null && !target.isChecked()) {
+                target.setChecked(true);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
      * 追加日志，敏感信息统一由 LogScrubber 脱敏。
      * 不再逐行打时间戳——满屏 [10:24:31] 反而把真正的内容挤掉，
