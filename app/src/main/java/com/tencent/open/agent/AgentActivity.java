@@ -22,7 +22,6 @@ import android.widget.Toast;
 import com.tencent.tim.R;
 import com.tencent.tim.BaseActivity;
 import com.tencent.tim.NormalWebViewClient;
-import com.tencent.tim.HangUpWebViewClient;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -139,14 +138,11 @@ public class AgentActivity extends BaseActivity {
             }
         }
 
-        // 根据模式显示界面
+        // 根据模式显示界面（旧版本保存的 hang_up 模式已移除，统一回退到抓号）
         if ("login".equals(currentMode)) {
             setupLoginMode();
-        } else if ("capture".equals(currentMode)) {
-            setupCaptureMode();
-        } else if ("hang_up".equals(currentMode)) {
-            setupHangUpMode();
         } else {
+            currentMode = "capture";
             setupCaptureMode();
         }
     }
@@ -155,14 +151,14 @@ public class AgentActivity extends BaseActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && mWindow != null) {
-            // 抓号/挂机模式保持全屏，上号模式恢复状态栏
+            // 抓号模式保持全屏，上号模式恢复状态栏
             if ("login".equals(currentMode)) {
                 // 上号模式：恢复状态栏
                 mWindow.getDecorView().setSystemUiVisibility(
                         View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
             } else {
-                // 抓号/挂机模式：保持全屏沉浸式
+                // 抓号模式：保持全屏沉浸式
                 mWindow.getDecorView().setSystemUiVisibility(5894);
             }
         }
@@ -242,36 +238,7 @@ public class AgentActivity extends BaseActivity {
         }
     }
 
-    private void setupHangUpMode() {
-        try {
-            // 挂机模式：全屏隐藏状态栏
-            mWindow.getDecorView().setSystemUiVisibility(5894);
-            
-            webView.setVisibility(View.VISIBLE);
-            loginScroll.setVisibility(View.GONE);
-
-            webView.getSettings().setJavaScriptEnabled(true);
-            webView.getSettings().setLoadWithOverviewMode(true);
-            webView.getSettings().setUseWideViewPort(true);
-            webView.getSettings().setBuiltInZoomControls(true);
-            webView.getSettings().setDisplayZoomControls(false);
-            webView.getSettings().setDomStorageEnabled(true);
-            
-            loginClient = new HangUpWebViewClient(this);
-            webView.setWebViewClient(loginClient);
-            showCaptureTools(true);
-
-            // 挂机模式不清登录态：清了等于把正在挂的号踢下线
-            loadLoginPage();
-            updateModeSwitch("hang_up");
-        } catch (Exception e) {
-            e.printStackTrace();
-            Toast.makeText(this, "启动挂机模式失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-            finish();
-        }
-    }
-
-    /** 抓号/上号页面显示悬浮切换窗；挂机模式不显示。 */
+    /** 抓号 / 上号页面显示悬浮切换小球。 */
     private void updateModeSwitch(String mode) {
         try {
             if ("login".equals(mode) || "capture".equals(mode)) {
@@ -507,8 +474,7 @@ public class AgentActivity extends BaseActivity {
                     // 省掉每次重开页面（重开要重新拉 HTML + 重新生成二维码）。
                     showNextBar();
                     // 抓号模式：抓到就立刻把登录态清掉，这样即使直接退出 App，
-                    // 下次进来也不会带着这个号的会话自动放行。挂机模式不清，
-                    // 清了会把正在挂的号踢下线。
+                    // 下次进来也不会带着这个号的会话自动放行。
                     if ("capture".equals(currentMode)) {
                         new android.os.Handler().postDelayed(this::clearLoginState, 600);
                     }

@@ -15,7 +15,7 @@ import android.widget.Toast;
 import com.tencent.open.agent.AgentActivity;
 
 /**
- * 登录模块通用基类（抓号 / 挂机共用）。
+ * 登录模块通用基类（抓号模式使用）。
  *
  * 修复 Y700 四代 + 一加(氧OS/ColorOS)移植包「登录后卡住」的问题。
  * 这类移植包自带较新的 Chromium WebView，与源码原假设有三处差异，
@@ -259,7 +259,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         return true;
     }
 
-    /** 子类可覆写：拿到 token 之后的额外动作（例如挂机模式刷新页面） */
+    /** 子类可覆写：拿到 token 之后的额外动作 */
     protected void onTokenDelivered(WebView view) {
     }
 
@@ -618,7 +618,7 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     }
 
     /**
-     * 自定义 scheme 分类处理（抓号 / 挂机共用）。
+     * 自定义 scheme 分类处理（抓号模式使用）。
      *
      * 以前子类对所有非 http(s) 一律 return true，把 about: / data: / blob:
      * 这类内联页面也一起吞掉，登录页里的二维码、协议页就这么白屏；

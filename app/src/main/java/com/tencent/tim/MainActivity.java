@@ -93,7 +93,6 @@ public class MainActivity extends BaseActivity {
     private RadioGroup modeRadioGroup;
     private RadioButton radioCaptureMode;
     private RadioButton radioLoginMode;
-    private RadioButton radioHangUpMode;
     private Button selectGameButton;
     private Button cloudAppidButton;
     private Button startButton;
@@ -188,8 +187,6 @@ public class MainActivity extends BaseActivity {
             RadioButton target;
             if ("login".equals(mode)) {
                 target = radioLoginMode;
-            } else if ("hang_up".equals(mode)) {
-                target = radioHangUpMode;
             } else {
                 target = radioCaptureMode;
             }
@@ -284,7 +281,6 @@ public class MainActivity extends BaseActivity {
         modeRadioGroup = findViewById(R.id.mode_radio_group);
         radioCaptureMode = findViewById(R.id.radio_capture_mode);
         radioLoginMode = findViewById(R.id.radio_login_mode);
-        radioHangUpMode = findViewById(R.id.radio_hang_up_mode);
         selectGameButton = findViewById(R.id.btn_select_game);
         cloudAppidButton = findViewById(R.id.btn_cloud_appid);
         startButton = findViewById(R.id.btn_start);
@@ -514,9 +510,6 @@ public class MainActivity extends BaseActivity {
             } else if (checkedId == R.id.radio_login_mode) {
                 saveMode("login");
                 addLog("[模式] 切换到上号模式");
-            } else if (checkedId == R.id.radio_hang_up_mode) {
-                saveMode("hang_up");
-                addLog("[模式] 切换到挂机模式");
             }
         });
 
@@ -658,10 +651,12 @@ public class MainActivity extends BaseActivity {
         String mode = getSharedPreferences(PREF_NAME, MODE_PRIVATE).getString("pd_key", "capture");
         if ("login".equals(mode)) {
             radioLoginMode.setChecked(true);
-        } else if ("capture".equals(mode)) {
+        } else {
+            // 旧版本保存的 hang_up 模式已移除，统一回退到抓号
+            if ("hang_up".equals(mode)) {
+                saveMode("capture");
+            }
             radioCaptureMode.setChecked(true);
-        } else if ("hang_up".equals(mode)) {
-            radioHangUpMode.setChecked(true);
         }
     }
 
@@ -953,6 +948,7 @@ public class MainActivity extends BaseActivity {
             getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_SYNCED_DATA).apply();
             gameList.clear();
             addLog("[云端] 已开启 缓存已清空 拉取云端");
+            loadGameList();
             loadGameListFromServer();
         } else {
             overwriteLocalFromList();
@@ -963,12 +959,13 @@ public class MainActivity extends BaseActivity {
     }
 
     private void refreshGameList() {
-        gameList.clear();
+        // 先用本地缓存 / 内置列表把界面撑起来，云端列表放到后台刷新，
+        // 避免云端超时时选择游戏界面长时间空白。
+        loadGameList();
         if (isCloudAppidEnabled()) {
             loadGameListFromServer();
         } else {
             addLog("[云端] 已关闭 启动只加载本地缓存");
-            loadGameList();
         }
     }
 
@@ -1075,13 +1072,14 @@ public class MainActivity extends BaseActivity {
         addLog("[网络] 正在加载游戏列表...");
         new Thread(() -> {
             String response = "";
+            String lastError = "";
             for (int attempt = 1; attempt <= 2 && response.isEmpty(); attempt++) {
                 HttpURLConnection connection = null;
                 try {
                     connection = (HttpURLConnection) new URL(GAME_LIST_URL).openConnection();
                     connection.setRequestMethod("GET");
-                    connection.setConnectTimeout(6000);
-                    connection.setReadTimeout(8000);
+                    connection.setConnectTimeout(3500);
+                    connection.setReadTimeout(5000);
                     connection.setInstanceFollowRedirects(true);
                     connection.setRequestProperty("User-Agent",
                             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
@@ -1099,30 +1097,42 @@ public class MainActivity extends BaseActivity {
                         response = sb.toString();
                         addLog("[网络] 游戏列表加载成功");
                     } else {
-                        com.tencent.tim.Diag.fail("GameList", "loadGameListFromServer", "HTTP " + code + " 第" + attempt + "次");
-                        addLog("[错误] 游戏列表 HTTP " + code + " (第" + attempt + "次)");
+                        lastError = "HTTP " + code;
+                        addLog("[云端] 游戏列表 HTTP " + code + " (第" + attempt + "次)");
                     }
                     connection.disconnect();
                 } catch (Exception e) {
-                    com.tencent.tim.Diag.fail("GameList", "loadGameListFromServer", "第" + attempt + "次拉取失败: " + e, e);
-                    addLog("[错误] 加载游戏列表失败(第" + attempt + "次): " + e.getMessage());
+                    lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    addLog("[云端] 游戏列表拉取失败(第" + attempt + "次): " + lastError);
                     if (connection != null) {
                         try { connection.disconnect(); } catch (Throwable ignored) {}
                     }
-                    try { Thread.sleep(800L); } catch (InterruptedException ignored) {}
+                    if (attempt < 2) {
+                        try { Thread.sleep(500L); } catch (InterruptedException ignored) {}
+                    }
                 }
             }
 
             final String finalResponse = response;
-            runOnUiThread(() -> parseGameData(finalResponse));
+            final String finalError = lastError;
+            runOnUiThread(() -> {
+                if (finalResponse.isEmpty()) {
+                    com.tencent.tim.Diag.warn("GameList", "loadGameListFromServer",
+                            "云端列表拉取失败，继续使用本地/内置列表: " + finalError);
+                    addLog("[云端] 列表拉取失败，使用本地/内置列表");
+                    if (gameList.isEmpty()) loadGameList();
+                    return;
+                }
+                parseGameData(finalResponse);
+            });
         }).start();
     }
 
     public void parseGameData(String data) {
         if (data == null || data.isEmpty()) {
-            com.tencent.tim.Diag.fail("GameList", "parseGameData", "两次重试后响应仍为空，回退本地缓存");
-            addLog("[游戏] 云端为空 回退本地");
-            loadGameList();
+            com.tencent.tim.Diag.warn("GameList", "parseGameData", "云端响应为空，使用本地/内置列表");
+            addLog("[云端] 列表不可用，使用本地列表");
+            if (gameList.isEmpty()) loadGameList();
             return;
         }
 
@@ -1175,9 +1185,8 @@ public class MainActivity extends BaseActivity {
         addLog("[游戏] 云端解析: " + cloudParsed.size());
 
         if (gameList.isEmpty()) {
-            com.tencent.tim.Diag.fail("GameList", "parseGameData", "云端解析出 " + cloudParsed.size() + " 条但没有可用 AppID，回退内置");
-            addLog("[游戏] 云端没有可用 AppID 回退本地/内置");
-            Toast.makeText(this, "云端列表不可用，已使用内置 AppID", Toast.LENGTH_SHORT).show();
+            com.tencent.tim.Diag.warn("GameList", "parseGameData", "云端解析出 " + cloudParsed.size() + " 条但没有可用 AppID，回退本地/内置");
+            addLog("[云端] 没有可用 AppID，回退本地/内置");
             loadGameList();
             return;
         }
@@ -1217,10 +1226,6 @@ public class MainActivity extends BaseActivity {
             String mode;
             if (radioLoginMode.isChecked()) {
                 mode = "login";
-            } else if (radioCaptureMode.isChecked()) {
-                mode = "capture";
-            } else if (radioHangUpMode.isChecked()) {
-                mode = "hang_up";
             } else {
                 mode = "capture";
             }

@@ -33,7 +33,7 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <!-- 抓号/挂机模式常驻：换号（重新拉登录页，生成新二维码） -->
+    <!-- 抓号模式常驻：换号（重新拉登录页，生成新二维码） -->
     <LinearLayout
         android:id="@+id/capture_tools"
         android:layout_width="wrap_content"

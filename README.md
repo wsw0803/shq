@@ -1,6 +1,6 @@
 # shq 上号器
 
-Android 应用源码（Java + Gradle），包含抓号、上号、挂机三种模式。
+Android 应用源码（Java + Gradle），包含抓号、上号两种模式。
 
 ## 基本信息
 - 包名: com.tencent.tim
@@ -9,7 +9,7 @@ Android 应用源码（Java + Gradle），包含抓号、上号、挂机三种�
 - JDK 17
 
 ## 目录结构
-- app/src/main/java/com/tencent/tim/ 主界面、WebView 客户端、游戏列表解析
+- app/src/main/java/com/tencent/tim/ 主界面、WebView 客户端、游戏列表解析、模式切换悬浮小球
 - app/src/main/java/com/tencent/open/agent/ 登录回调与令牌解析
 - app/src/main/res/ 布局与资源
 - gradle/ 版本目录与 wrapper

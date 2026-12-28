@@ -94,19 +94,6 @@
                 android:gravity="center"
                 android:paddingTop="10dp"
                 android:paddingBottom="10dp" />
-            <RadioButton
-                android:id="@+id/radio_hang_up_mode"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="挂机"
-                android:textSize="12sp"
-                android:textColor="@color/seg_text"
-                android:button="@null"
-                android:background="@drawable/seg_item"
-                android:gravity="center"
-                android:paddingTop="10dp"
-                android:paddingBottom="10dp" />
         </RadioGroup>
 
         <!-- 中部：游戏大卡 + 动作磁贴 + 状态条 -->
