@@ -922,6 +922,58 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    private void loadGameList() {
+        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        gameList.clear();
+        String synced = p.getString(KEY_SYNCED_DATA, "");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (String line : synced.split(";")) {
+            int i = line.indexOf("|");
+            if (i <= 0) continue;
+            String name = line.substring(0, i);
+            String appid = line.substring(i + 1);
+            if (!com.tencent.tim.TokenStore.isNumericAppid(appid)) continue;
+            if (!seen.add(appid)) continue;
+            gameList.add(new GameItem("", name, buildLocalUrl(appid)));
+        }
+        if (gameList.isEmpty()) {
+            addLog("[local] 缓存为空 使用内置 AppID 列表");
+            StringBuilder sb = new StringBuilder();
+            for (String[] g : BUILTIN_GAMES) {
+                if (!seen.add(g[1])) continue;
+                gameList.add(new GameItem("", g[0], buildLocalUrl(g[1])));
+                if (sb.length() > 0) sb.append(";");
+                sb.append(g[0]).append("|").append(g[1]);
+            }
+            p.edit().putString(KEY_SYNCED_DATA, sb.toString()).apply();
+            try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
+        }
+        addLog("[local] games: " + gameList.size());
+        ensureValidSelection();
+    }
+
+    /** 保证「当前选中游戏」的 URL 里带的是合法数字 AppID，否则换成列表第一个。 */
+    private void ensureValidSelection() {
+        if (gameList.isEmpty()) return;
+        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        String saved = p.getString(SELECTED_GAME_URL_KEY, "");
+        if (!com.tencent.tim.TokenStore.sanitizeLoginUrl(saved).isEmpty()) {
+            if (selectedGameName == null || selectedGameName.isEmpty()) {
+                String name = com.tencent.tim.TokenStore.gameOfUrl(saved);
+                if (name != null && !name.isEmpty()) {
+                    saveSelectedGame(name, com.tencent.tim.TokenStore.sanitizeLoginUrl(saved));
+                    return;
+                }
+            }
+            return;
+        }
+        GameItem first = gameList.get(0);
+        saveSelectedGame(first.name, first.url);
+        addLog("[游戏] 已自动选择: " + first.name);
+    }
+
+
+
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
     private static final String[] GAME_LIST_MIRRORS = {
             "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/games.txt",
