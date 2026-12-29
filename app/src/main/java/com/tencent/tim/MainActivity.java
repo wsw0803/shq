@@ -193,6 +193,13 @@ public class MainActivity extends BaseActivity {
                     || msg.startsWith("[文件]") || msg.contains("WEI终端已启动")) {
                 return;
             }
+            // AppID 列表的拉取/缓存/更新数量属于后台噪音，不占用 TERMINAL：
+            // 例如「拉取镜像 AppID」「缓存 AppID: 22」「已更新 22 个游戏」。
+            if ((msg.startsWith("[镜像]") && (msg.contains("AppID") || msg.contains("appid")
+                    || msg.contains("游戏列表") || msg.contains("个游戏")))
+                    || (msg.startsWith("[本地]") && msg.contains("AppID"))) {
+                return;
+            }
             String newLog = "› " + msg + "\n";
             if (tvLog != null) tvLog.append(newLog);
             // 流式渐显：新到的一行从轻微模糊过渡到清晰，避免整块文字硬跳
