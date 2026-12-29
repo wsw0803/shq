@@ -953,13 +953,14 @@ public class TokenDialog {
 
     /** 后台重加密所有 Token 与 .bak，完成后回主线程收尾。 */
     private static void doSetEncryptionKey(final Context c, final Dialog d, final String newKey,
+                                           final String currentKey,
                                            final Runnable onDone, final boolean[] busy) {
         new Thread(new Runnable() {
             public void run() {
                 boolean ok = false;
                 String err = null;
                 try {
-                    ok = TokenStore.setEncryptionKey(newKey);
+                    ok = TokenStore.setEncryptionKey(newKey, currentKey);
                     err = TokenStore.lastError;
                 } catch (Throwable t) {
                     ok = false;
@@ -988,14 +989,14 @@ public class TokenDialog {
     }
 
     /** 后台解密所有 Token 与 .bak 为明文并删除密钥，完成后回主线程收尾。 */
-    private static void doClearEncryptionKey(final Context c, final Dialog d,
+    private static void doClearEncryptionKey(final Context c, final Dialog d, final String currentKey,
                                              final Runnable onDone, final boolean[] busy) {
         new Thread(new Runnable() {
             public void run() {
                 boolean ok = false;
                 String err = null;
                 try {
-                    ok = TokenStore.clearEncryptionKey();
+                    ok = TokenStore.clearEncryptionKey(currentKey);
                     err = TokenStore.lastError;
                 } catch (Throwable t) {
                     ok = false;
@@ -1092,17 +1093,17 @@ public class TokenDialog {
                 }
                 busy[0] = true;
                 d.setCancelable(false);
+                final String typed = etCurrent == null ? "" : etCurrent.getText().toString().trim();
                 final Runnable doSet = new Runnable() {
                     public void run() {
                         if (!d.isShowing()) {
                             busy[0] = false;
                             return;
                         }
-                        doSetEncryptionKey(c, d, k1, onDone, busy);
+                        doSetEncryptionKey(c, d, k1, typed, onDone, busy);
                     }
                 };
                 if (hasKey) {
-                    final String typed = etCurrent == null ? "" : etCurrent.getText().toString().trim();
                     verifyCurrentKeyThenAuthorize(c, d, typed, fpAvail, busy, doSet);
                 } else if (fpAvail) {
                     try {
@@ -1147,7 +1148,7 @@ public class TokenDialog {
                                 busy[0] = false;
                                 return;
                             }
-                            doClearEncryptionKey(c, d, onDone, busy);
+                            doClearEncryptionKey(c, d, typed, onDone, busy);
                         }
                     });
                 }
@@ -1224,7 +1225,7 @@ public class TokenDialog {
                             busy[0] = false;
                             return;
                         }
-                        doClearEncryptionKey(c, d, onDone, busy);
+                        doClearEncryptionKey(c, d, typed, onDone, busy);
                     }
                 });
             }

@@ -401,6 +401,14 @@ public class TokenStore {
      * @return 是否成功（失败原因见 {@link #lastError}）
      */
     public static boolean setEncryptionKey(String newKey) {
+        return setEncryptionKey(newKey, null);
+    }
+
+    /**
+     * 设置新密钥；currentKey 是用户已通过哈希校验的当前密钥，仅当设备包装密钥解不开时
+     * （如 Keystore 失效/换机恢复）作为解密旧文件的回退，不会绕过校验。
+     */
+    public static boolean setEncryptionKey(String newKey, String currentKey) {
         if (newKey == null || newKey.trim().isEmpty()) {
             lastError = "新密钥不能为空";
             return false;
@@ -408,7 +416,10 @@ public class TokenStore {
         final String key = newKey.trim();
         synchronized (CRYPTO_LOCK) {
             lastError = "";
-            final String oldKey = getEncryptionKey();
+            String oldKey = getEncryptionKey();
+            if (oldKey == null && currentKey != null && verifyEncryptionKey(currentKey)) {
+                oldKey = currentKey.trim();
+            }
             if (oldKey != null && key.equals(oldKey)) {
                 // 没有变化；确保密钥存储格式已迁移
                 android.content.SharedPreferences sp0 = prefs();
@@ -536,9 +547,20 @@ public class TokenStore {
      * 任何文件解密失败都会中止，不修改任何文件、不删除密钥。
      */
     public static boolean clearEncryptionKey() {
+        return clearEncryptionKey(null);
+    }
+
+    /**
+     * 清除密钥；currentKey 是用户已通过哈希校验的当前密钥，仅当设备包装密钥解不开时
+     * 作为解密旧文件的回退。
+     */
+    public static boolean clearEncryptionKey(String currentKey) {
         synchronized (CRYPTO_LOCK) {
             lastError = "";
-            final String oldKey = getEncryptionKey();
+            String oldKey = getEncryptionKey();
+            if (oldKey == null && currentKey != null && verifyEncryptionKey(currentKey)) {
+                oldKey = currentKey.trim();
+            }
             if (oldKey == null && !hasEncryptionKey() && !hasNextKeyPrefs()) {
                 // 没有可用密钥时，必须先确认磁盘上没有遗留密文文件，再删除密钥记录
                 java.util.List<File> check = new java.util.ArrayList<File>();
