@@ -378,6 +378,19 @@ public class TokenStore {
                 && !safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "").isEmpty();
     }
 
+    /** 磁盘上是否存在已加密的 Token 文件（用于新手机只拷贝了 .txt 时的密钥恢复）。 */
+    public static boolean hasEncryptedTokenFiles() {
+        try {
+            java.util.List<File> files = new java.util.ArrayList<File>();
+            collectTokenFiles(files);
+            for (int i = 0; i < files.size(); i++) {
+                String raw = readRaw(files.get(i));
+                if (raw != null && raw.length() > 0 && TokenCrypto.isEncrypted(raw)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     /**
      * 校验用户输入的密钥是否与保存的校验哈希匹配，并与设备包装的密钥做一致性检查。
      *
@@ -429,8 +442,17 @@ public class TokenStore {
         synchronized (CRYPTO_LOCK) {
             lastError = "";
             String oldKey = getEncryptionKey();
-            if (oldKey == null && currentKey != null && verifyEncryptionKey(currentKey)) {
-                oldKey = currentKey.trim();
+            if (oldKey == null && currentKey != null) {
+                String c = currentKey.trim();
+                if (!c.isEmpty()) {
+                    if (hasEncryptionKey()) {
+                        // 已保存校验哈希：必须校验通过才允许用输入密钥解密
+                        if (verifyEncryptionKey(c)) oldKey = c;
+                    } else if (hasEncryptedTokenFiles()) {
+                        // 只拷了 .txt 到新手机、没有密钥记录：直接用输入的密钥尝试解密
+                        oldKey = c;
+                    }
+                }
             }
             if (oldKey != null && key.equals(oldKey)) {
                 // 没有变化；确保密钥存储格式已迁移
@@ -1753,11 +1775,21 @@ private static boolean isExplicitToken(String p) {
         public int added = 0;
         public int skipped = 0;
         public int existing = 0;
+        /** 文件已加密且当前密钥无法解开：需要调用方弹出密钥输入框后重试。 */
+        public boolean needKey = false;
         public java.util.List<String[]> resolved = new java.util.ArrayList<String[]>();
         public java.util.List<String> unknownLines = new java.util.ArrayList<>();
     }
 
     public static ImportResult importFromUri(android.content.Context ctx, android.net.Uri uri) {
+        return importFromUri(ctx, uri, null);
+    }
+
+    /**
+     * 导入文件；providedKey 非空时用于解密“已加密但当前密钥解不开”的文件（例如换机后导入）。
+     * 解密失败会把 needKey 置为 true，由界面提示用户输入密钥后重试。
+     */
+    public static ImportResult importFromUri(android.content.Context ctx, android.net.Uri uri, String providedKey) {
         ImportResult res = new ImportResult();
         java.io.InputStream is = null;
         try {
@@ -1767,11 +1799,19 @@ private static boolean isExplicitToken(String p) {
             // 兼容加密文件与旧的明文文件
             if (TokenCrypto.isEncrypted(content)) {
                 String plain = decryptAny(content);
+                String pk = providedKey == null ? "" : providedKey.trim();
+                if (plain == null && !pk.isEmpty()) {
+                    plain = TokenCrypto.decrypt(content, pk);
+                }
                 if (plain == null && !hasEncryptionKey()) {
                     // 兼容旧版默认密钥 123456 导出的文件（仅用于读取导入，不恢复为默认写入密钥）
                     plain = TokenCrypto.decrypt(content, LEGACY_DEFAULT_KEY);
                 }
-                if (plain == null) { lastError = "文件已加密，但当前密钥无法解密"; return res; }
+                if (plain == null) {
+                    res.needKey = true;
+                    lastError = "文件已加密，需要输入正确的密钥";
+                    return res;
+                }
                 content = plain;
             }
             java.io.BufferedReader br = new java.io.BufferedReader(new java.io.StringReader(content));

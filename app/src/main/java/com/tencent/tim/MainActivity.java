@@ -318,6 +318,34 @@ public class MainActivity extends BaseActivity {
         return result;
     }
 
+    /** 导入的加密文件需要密钥：弹窗输入后重试导入，失败可继续重试。 */
+    private void promptImportKey(final android.net.Uri uri) {
+        String name = getFileNameFromUri(uri);
+        TokenDialog.showImportKeyDialog(this, name, new TokenDialog.OnImportKey() {
+            @Override
+            public void onKey(final String key) {
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final TokenStore.ImportResult r = TokenStore.importFromUri(MainActivity.this, uri, key);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (r.needKey) {
+                                    Toast.makeText(MainActivity.this, "密钥不正确，无法解密该文件", Toast.LENGTH_LONG).show();
+                                    promptImportKey(uri);
+                                    return;
+                                }
+                                addLog("[导入] 自动识别 " + r.added + " 条，待归类 " + r.unknownLines.size() + " 条，跳过 " + r.skipped + " 条" + (TokenStore.lastError.isEmpty() ? "" : ("，错误: " + TokenStore.lastError)));
+                                TokenDialog.showChooseGameForTokens(MainActivity.this, r);
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+    }
+
     private void loadStorageMethod() {
         SharedPreferences prefs = SecurePrefs.get(this);
         String uriString = prefs.getString(KEY_STORAGE_URI, "");
@@ -493,6 +521,11 @@ public class MainActivity extends BaseActivity {
                 try { getContentResolver().takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Throwable t) {}
                 try { SecurePrefs.get(this).edit().putString(KEY_IMPORT_URI, uri.toString()).apply(); } catch (Throwable t) {}
                 TokenStore.ImportResult res = TokenStore.importFromUri(this, uri);
+                if (res.needKey) {
+                    // 检测到加密文件且当前密钥解不开：弹窗输入密钥后重试导入
+                    promptImportKey(uri);
+                    return;
+                }
                 addLog("[导入] 自动识别 " + res.added + " 条，待归类 " + res.unknownLines.size() + " 条，跳过 " + res.skipped + " 条" + (TokenStore.lastError.isEmpty() ? "" : ("，错误: " + TokenStore.lastError)));
                 TokenDialog.showChooseGameForTokens(this, res);
             }

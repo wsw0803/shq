@@ -1218,6 +1218,55 @@ public class TokenDialog {
         showKeyDialogWindow(c, d, keyScroll(c, root));
     }
 
+    /** 导入文件时检测到加密内容：弹出密钥输入框。 */
+    public interface OnImportKey {
+        void onKey(String key);
+    }
+
+    public static void showImportKeyDialog(final Context c, final String fileName, final OnImportKey cb) {
+        if (c == null || cb == null) return;
+        final Dialog d = new Dialog(c);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(c);
+        root.setOrientation(LinearLayout.VERTICAL);
+        TextView title = keyText(c, "导入加密 Token 文件", 0xFFF5F7FA, 16);
+        title.setPadding(0, 0, 0, dp(c, 8));
+        root.addView(title);
+        TextView hint = keyText(c, "检测到该文件已加密，请输入密钥解密后导入"
+                + (TextUtils.isEmpty(fileName) ? "" : "\n" + fileName), 0xFF8A9BB8, 11);
+        hint.setPadding(0, 0, 0, dp(c, 12));
+        root.addView(hint);
+        final android.widget.EditText et = keyInput(c, "输入密钥");
+        root.addView(et);
+        TextView ok = keyText(c, "解密并导入", 0xFF34D399, 14);
+        ok.setPadding(0, dp(c, 16), 0, dp(c, 8));
+        ok.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                String key = et.getText().toString().trim();
+                if (key.isEmpty()) {
+                    toastUi(c, "密钥不能为空");
+                    return;
+                }
+                d.dismiss();
+                cb.onKey(key);
+            }
+        });
+        root.addView(ok);
+        TextView cancel = keyText(c, "取消", 0xFF8A9BB8, 12);
+        cancel.setPadding(0, dp(c, 8), 0, dp(c, 4));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { d.dismiss(); }
+        });
+        root.addView(cancel);
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                FingerprintAuth.cancel();
+            }
+        });
+        showKeyDialogWindow(c, d, keyScroll(c, root));
+    }
+
     private static void showAddDialog(final Context c, final Dialog parent) {
         final Dialog d = new Dialog(c);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
