@@ -75,13 +75,6 @@ public class MainActivity extends BaseActivity {
     private Button appidSourceButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
-    private TextView tvLog;
-    private ScrollView scrollLog;
-    /** 运行日志面板：默认收起，只留一条标题栏显示最近一行。 */
-    private android.widget.LinearLayout cardLog;
-    private android.widget.TextView tvLogLast;
-    private android.widget.TextView tvLogChevron;
-    private boolean logExpanded = false;
 
     private Window mWindow;
 
@@ -179,71 +172,8 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    /**
-     * 追加日志，敏感信息统一由 LogScrubber 脱敏。
-     * 不再逐行打时间戳——满屏 [10:24:31] 反而把真正的内容挤掉，
-     * 需要时间的地方（启动、结束）由调用方自己带。
-     */
+    /** TERMINAL 面板已整体移除；保留空实现，避免各业务流程里的日志调用报错。 */
     private void addLog(final String log) {
-        runOnUiThread(() -> {
-            String msg = LogScrubber.scrub(log);
-            // 主界面 TERMINAL 只保留业务日志：系统/权限/模式这几类噪音不上屏，
-            // 终端启动横幅也不再占用最近一行（可直接 return，不追加 tvLog / tvLogLast）。
-            if (msg.startsWith("[系统]") || msg.startsWith("[权限]") || msg.startsWith("[模式]")
-                    || msg.startsWith("[文件]") || msg.contains("WEI终端已启动")) {
-                return;
-            }
-            // AppID 列表的拉取/缓存/更新数量属于后台噪音，不占用 TERMINAL：
-            // 例如「拉取镜像 AppID」「缓存 AppID: 22」「已更新 22 个游戏」。
-            if ((msg.startsWith("[镜像]") && (msg.contains("AppID") || msg.contains("appid")
-                    || msg.contains("游戏列表") || msg.contains("个游戏")))
-                    || (msg.startsWith("[本地]") && msg.contains("AppID"))) {
-                return;
-            }
-            String newLog = "› " + msg + "\n";
-            if (tvLog != null) tvLog.append(newLog);
-            // 流式渐显：新到的一行从轻微模糊过渡到清晰，避免整块文字硬跳
-            com.tencent.tim.Ui.fadeInBlur(tvLog);
-            if (tvLogLast != null) {
-                String one = msg.replace('\n', ' ').trim();
-                tvLogLast.setText(one.length() > 42 ? "…" + one.substring(one.length() - 42) : one);
-            }
-            if (scrollLog != null && logExpanded) {
-                scrollLog.post(() -> scrollLog.fullScroll(View.FOCUS_DOWN));
-            }
-        });
-    }
-
-    /**
-     * 展开 / 收起运行日志。
-     *
-     * 收起时卡片只包住标题栏（wrap_content），展开时改成 0dp + weight=1 把
-     * 剩余高度全吃掉。两种状态改的是同一份 LayoutParams，不需要两套布局。
-     */
-    private void setLogExpanded(boolean expanded) {
-        logExpanded = expanded;
-        try {
-            if (cardLog != null) {
-                android.widget.LinearLayout.LayoutParams lp =
-                        (android.widget.LinearLayout.LayoutParams) cardLog.getLayoutParams();
-                if (expanded) {
-                    lp.height = 0;
-                    lp.weight = 1f;
-                } else {
-                    lp.height = android.widget.LinearLayout.LayoutParams.WRAP_CONTENT;
-                    lp.weight = 0f;
-                }
-                cardLog.setLayoutParams(lp);
-            }
-            if (scrollLog != null) {
-                scrollLog.setVisibility(expanded ? View.VISIBLE : View.GONE);
-                if (expanded) scrollLog.post(() -> scrollLog.fullScroll(View.FOCUS_DOWN));
-            }
-            if (tvLogLast != null) tvLogLast.setVisibility(expanded ? View.GONE : View.VISIBLE);
-            if (tvLogChevron != null) tvLogChevron.setText(expanded ? "收起" : "展开");
-            com.tencent.tim.Ui.prefs(this).edit().putBoolean("log_expanded", expanded).apply();
-        } catch (Throwable ignored) {
-        }
     }
 
     private void initViews() {
@@ -270,14 +200,6 @@ public class MainActivity extends BaseActivity {
         selectDirectoryButton = findViewById(R.id.btn_select_directory);
         directoryStatusText = findViewById(R.id.txt_directory_status);
         storagePermissionStatusText = findViewById(R.id.txt_storage_permission_status);
-        tvLog = findViewById(R.id.tv_log);
-        scrollLog = findViewById(R.id.scroll_log);
-        cardLog = findViewById(R.id.card_log);
-        tvLogLast = findViewById(R.id.tv_log_last);
-        tvLogChevron = findViewById(R.id.tv_log_chevron);
-        android.view.View logHeader = findViewById(R.id.row_log_header);
-        if (logHeader != null) logHeader.setOnClickListener(v -> setLogExpanded(!logExpanded));
-        setLogExpanded(com.tencent.tim.Ui.prefs(this).getBoolean("log_expanded", false));
 
         updateSelectGameButtonText();
         updateStorageStatus();
