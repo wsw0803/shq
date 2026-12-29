@@ -133,7 +133,34 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
 
     public boolean isTokenUrl(String url) {
         if (url == null || url.isEmpty()) return false;
-        return url.toLowerCase().contains("access_token=");
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.contains("access_token=")) return false;
+        // 只信任 QQ 官方登录回调/页面，防止第三方页面通过 JS 桥或重定向注入 token
+        return isTrustedQqUrl(url);
+    }
+
+    /** 只允许 auth://tauth.qq.com 或 *.qq.com 的 https 页面携带 token。 */
+    static boolean isTrustedQqUrl(String url) {
+        if (url == null) return false;
+        String s = url.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.equals("auth://tauth.qq.com")
+                || s.startsWith("auth://tauth.qq.com/")
+                || s.startsWith("auth://tauth.qq.com?")
+                || s.startsWith("auth://tauth.qq.com#")) {
+            return true;
+        }
+        try {
+            java.net.URI uri = new java.net.URI(url.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null) return false;
+            String sc = scheme.toLowerCase(java.util.Locale.ROOT);
+            String h = host.toLowerCase(java.util.Locale.ROOT);
+            if (!"https".equals(sc)) return false;
+            return "qq.com".equals(h) || h.endsWith(".qq.com");
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     protected boolean hasToken() {

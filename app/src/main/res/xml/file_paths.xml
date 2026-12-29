@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-files-path name="apk" path="." />
-    <cache-path name="cache" path="." />
+    <!-- 只暴露更新安装包本身，避免通过 FileProvider 访问应用私有目录其他文件 -->
+    <external-files-path name="apk" path="update.apk" />
 </paths>

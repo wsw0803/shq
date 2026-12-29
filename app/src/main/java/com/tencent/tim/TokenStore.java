@@ -1674,8 +1674,38 @@ private static boolean isExplicitToken(String p) {
             android.content.ClipboardManager cm =
                     (android.content.ClipboardManager) c.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
             if (cm == null) return;
-            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+            final android.content.ClipData clip = android.content.ClipData.newPlainText(label, text);
+            try {
+                // Android 13+ 标记为敏感内容：系统剪贴板预览不显示明文
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                    extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                    clip.getDescription().setExtras(extras);
+                }
+            } catch (Throwable ignored) {}
+            cm.setPrimaryClip(clip);
             android.widget.Toast.makeText(c, "已复制" + label, android.widget.Toast.LENGTH_SHORT).show();
+            // 60 秒后自动清掉本次复制到剪贴板的内容，降低被其他 App 读取的窗口
+            final String copied = text;
+            final android.content.ClipboardManager cmRef = cm;
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (cmRef.hasPrimaryClip() && cmRef.getPrimaryClip() != null
+                                && cmRef.getPrimaryClip().getItemCount() > 0) {
+                            CharSequence cur = cmRef.getPrimaryClip().getItemAt(0).coerceToText(c);
+                            if (cur != null && copied.contentEquals(cur)) {
+                                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                                    cmRef.clearPrimaryClip();
+                                } else {
+                                    cmRef.setPrimaryClip(android.content.ClipData.newPlainText("", ""));
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }, 60000L);
         } catch (Exception ignored) {}
     }
     public static int exportAll() {

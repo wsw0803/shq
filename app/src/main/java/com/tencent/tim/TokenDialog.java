@@ -1037,16 +1037,6 @@ public class TokenDialog {
         title.setPadding(0, 0, 0, dp(c, 8));
         root.addView(title);
 
-        TextView status = keyText(c,
-                hasKey ? "当前: 已设置密钥（Token 加密保存）" : "当前: 未设置（Token 明文保存）",
-                hasKey ? 0xFF34D399 : 0xFFFBBF24, 12);
-        status.setPadding(0, 0, 0, dp(c, 8));
-        root.addView(status);
-
-        TextView hint = keyText(c, "修改后会重新加密所有 Token 和 .bak 备份，请牢记新密钥", 0xFF8A9BB8, 11);
-        hint.setPadding(0, 0, 0, dp(c, 12));
-        root.addView(hint);
-
         final android.widget.EditText etCurrent;
         if (hasKey) {
             TextView curLabel = keyText(c, "当前密钥", 0xFFB9C6DA, 12);

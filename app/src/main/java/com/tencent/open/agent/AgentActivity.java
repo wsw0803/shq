@@ -57,6 +57,8 @@ public class AgentActivity extends BaseActivity {
     private String currentMode;
     private Window mWindow;
     private com.tencent.tim.FloatingModeSwitch modeSwitch;
+    /** 是否由本应用内部页面（MainActivity）启动；外部 App 传 mode extra 不能伪造。 */
+    private boolean openedByShqInternal = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -115,9 +117,11 @@ public class AgentActivity extends BaseActivity {
         });
 
 
+        openedByShqInternal = isInternalCaller();
         Intent intent = getIntent();
         String modeFromIntent = null;
-        if (intent != null) {
+        // 只有本应用内部启动才信任 mode extra，外部 App/脚本传入的 mode 一律忽略
+        if (openedByShqInternal && intent != null) {
             modeFromIntent = intent.getStringExtra("mode");
         }
 
@@ -133,7 +137,8 @@ public class AgentActivity extends BaseActivity {
             // 如果是从游戏跳转，可以额外显示一个提示
             if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
                 String url = intent.getData().toString();
-                if (url.startsWith("auth:")) {
+                // 只接受 QQ 登录回调域名，防止恶意 App 用任意 auth:// 地址注入内容
+                if (isAllowedAuthUrl(url)) {
                     plainText.setText(url);
                     Toast.makeText(this, "检测到游戏登录请求", Toast.LENGTH_SHORT).show();
                 }
@@ -197,12 +202,8 @@ public class AgentActivity extends BaseActivity {
      * 要么是别的包名、要么为 null。只有内部打开才走原来的手动抓号流程，
      * 「抓号自登」只对外部游戏打开的页面生效，不能影响应用内打开的抓号页。
      */
-    private boolean isOpenedByShqInternal() {
+    private boolean isInternalCaller() {
         try {
-            Intent intent = getIntent();
-            if (intent != null && intent.hasExtra("mode")) {
-                return true;
-            }
             ComponentName caller = getCallingActivity();
             if (caller != null) {
                 String pkg = caller.getPackageName();
@@ -210,9 +211,26 @@ public class AgentActivity extends BaseActivity {
                     return true;
                 }
             }
+            String calling = getCallingPackage();
+            if (calling != null && calling.equals(getPackageName())) {
+                return true;
+            }
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /** 外部传入的登录地址只允许 QQ 官方回调 auth://tauth.qq.com。 */
+    private static boolean isAllowedAuthUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
+        return u.equals("auth://tauth.qq.com")
+                || u.startsWith("auth://tauth.qq.com/")
+                || u.startsWith("auth://tauth.qq.com?");
+    }
+
+    private boolean isOpenedByShqInternal() {
+        return openedByShqInternal;
     }
 
     private void setupLoginMode() {

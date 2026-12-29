@@ -50,10 +50,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="auth" />
-                <data android:scheme="tencent" />
-                <data android:scheme="qq" />
-                <data android:host="*" />
+                <!-- 只接受 QQ 官方登录回调，禁止任意 scheme/host 拉起 -->
+                <data android:scheme="auth" android:host="tauth.qq.com" />
             </intent-filter>
         </activity>
 
