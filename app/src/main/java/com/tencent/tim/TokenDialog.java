@@ -783,13 +783,10 @@ public class TokenDialog {
     }
 
     public static String segment(TokenStore.Entry e) {
-        StringBuilder sb = new StringBuilder();
-        if (e != null && !TextUtils.isEmpty(e.note)) sb.append(e.note).append(" ");
-        if (!TextUtils.isEmpty(e.time)) sb.append(e.time).append(" | ");
-        if (!TextUtils.isEmpty(e.game)) sb.append(e.game).append(" | ");
-        sb.append(TokenStore.rebuildUrl(e));
-        if (!TextUtils.isEmpty(e.mode)) sb.append(" | ").append(e.mode);
-        return sb.toString();
+        // 复制文本必须能被 parseAnyInput/parseLine 无损还原：
+        // 「备注+时间 | 游戏名 | url | 模式」在读回时，游戏名若不在已知游戏列表里
+        // 会被当成备注（备注为空时备注还会被游戏名污染），所以直接复用存档行格式。
+        return TokenStore.copyableLine(e);
     }
 
     // ===== Token 密钥弹窗公共工具 =====
@@ -1105,28 +1102,8 @@ public class TokenDialog {
                 };
                 if (hasKey) {
                     verifyCurrentKeyThenAuthorize(c, d, typed, fpAvail, busy, doSet);
-                } else if (fpAvail) {
-                    try {
-                        FingerprintAuth.authenticate((android.app.Activity) c,
-                                "设置 Token 密钥", "请验证已录入的指纹以设置密钥",
-                                new FingerprintAuth.Callback() {
-                                    public void onSuccess() {
-                                        doSet.run();
-                                    }
-
-                                    public void onError(String message) {
-                                        busy[0] = false;
-                                        d.setCancelable(true);
-                                        toastUi(c, "指纹验证未通过，未设置密钥");
-                                    }
-                                });
-                    } catch (Throwable ignored) {
-                        // 指纹启动失败时不能绕过验证
-                        busy[0] = false;
-                        d.setCancelable(true);
-                        toastUi(c, "指纹验证启动失败，未设置密钥");
-                    }
                 } else {
+                    // 首次设置密钥：还没有已保存的密钥可验证，直接执行，不需要指纹验证
                     doSet.run();
                 }
             }
@@ -1362,6 +1339,8 @@ public class TokenDialog {
                 String _now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
                 String time = (pe.time != null && pe.time.length() > 0) ? pe.time : _now;
                 String note = noteEt.getText().toString().trim();
+                // 粘贴「复制本账号」文本时，备注会随文本一起带进来；输入框为空则沿用粘贴文本里的备注
+                if (note.isEmpty() && pe.note != null && !pe.note.trim().isEmpty()) note = pe.note.trim();
                 String game = games[pick[0]];
                 String aid = pe.appid;
                 if (aid == null || aid.isEmpty()) aid = TokenStore.appidOfGame(game);

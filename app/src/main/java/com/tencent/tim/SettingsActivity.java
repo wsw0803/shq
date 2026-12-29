@@ -19,7 +19,6 @@ public class SettingsActivity extends BaseActivity {
 
     private TextView tvDpi, tvGlass, tvBright, tvCorner;
     private TextView tvTokenKey;
-    private Button btnClearTokenKey;
     private SeekBar seekDpi, seekGlass, seekBright, seekCorner;
 
     @Override
@@ -53,11 +52,6 @@ public class SettingsActivity extends BaseActivity {
         Button tokenKeyBtn = findViewById(R.id.btn_token_key);
         if (tokenKeyBtn != null) {
             tokenKeyBtn.setOnClickListener(v -> showTokenKeyDialog());
-        }
-        btnClearTokenKey = findViewById(R.id.btn_clear_token_key);
-        if (btnClearTokenKey != null) {
-            btnClearTokenKey.setOnClickListener(
-                    v -> TokenDialog.showClearKeyDialog(this, this::updateTokenKeyState));
         }
         updateTokenKeyState();
 
@@ -197,9 +191,6 @@ public class SettingsActivity extends BaseActivity {
         tvTokenKey.setText(hasKey
                 ? "当前: 已设置密钥（Token 加密保存）"
                 : "当前: 未设置（Token 明文保存）");
-        if (btnClearTokenKey != null) {
-            btnClearTokenKey.setVisibility(hasKey ? android.view.View.VISIBLE : android.view.View.GONE);
-        }
     }
 
     private void showTokenKeyDialog() {

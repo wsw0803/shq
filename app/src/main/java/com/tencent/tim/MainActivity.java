@@ -48,6 +48,8 @@ public class MainActivity extends BaseActivity {
     private static final String SELECTED_GAME_URL_KEY = "selected_game_url";
     private static final String PTLOGIN_BASE = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?pt_enable_pwd=1&appid=716027609&pt_3rd_aid=%s&daid=381&pt_skey_valid=0&style=35&force_qr=1&autorefresh=1&s_url=http://connect.qq.com&refer_cgi=m_authorize&ucheck=1&fall_to_wv=1&status_os=0&redirect_uri=auth://tauth.qq.com/&client_id=%s&pf=openmobile_web&response_type=token&scope=all&sdkp=a&sdkv=3.5.14&sign=0&status_machine=0&switch=1&time=0&loginfrom=add&h5sig=0&loginty=6";
     private static final String KEY_SYNCED_DATA = "synced_data";
+    /** 当前 synced_data 的来源：mirror=镜像列表，local=内置 AppID 列表。 */
+    private static final String KEY_GAME_LIST_SOURCE = "game_list_source";
     private static final String KEY_STORAGE_URI = "storage_uri";
 
     /**
@@ -309,10 +311,6 @@ public class MainActivity extends BaseActivity {
                 try { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); } catch (Throwable ignored) {}
                 TokenDialog.show(this, "", null, false);
             });
-        }
-        android.widget.Button copyToken = findViewById(R.id.btn_copy_token);
-        if (copyToken != null) {
-            copyToken.setOnClickListener(v -> showCopyTokenMenu());
         }
         android.widget.Button sb = findViewById(R.id.btn_settings);
         if (sb == null) return;
@@ -722,7 +720,7 @@ public class MainActivity extends BaseActivity {
     public void showGameSelectionDialog() {
         if (gameList.isEmpty()) {
             addLog("[游戏] 列表为空，正在加载...");
-            loadGameList();
+            refreshGameList();
         }
         if (gameList.isEmpty()) {
             Toast.makeText(this, "暂无可用游戏，请检查网络后重试", Toast.LENGTH_SHORT).show();
@@ -957,8 +955,26 @@ public class MainActivity extends BaseActivity {
     }
 
     private void loadGameList() {
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        if (isMirrorAppidEnabled()) {
+            // 镜像模式：只使用镜像列表（含上次镜像缓存），绝不混入本地/内置 AppID
+            loadMirrorCachedGameList();
+        } else {
+            // 本地模式：本地 AppID 就是内置 AppID，直接使用内置列表
+            loadBuiltinGameList();
+        }
+    }
+
+    /** 镜像模式下的缓存列表：只接受来源为 mirror 的 synced_data。 */
+    private void loadMirrorCachedGameList() {
         gameList.clear();
+        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        String source = p.getString(KEY_GAME_LIST_SOURCE, "");
+        if (!"mirror".equals(source)) {
+            addLog("[镜像] 暂无镜像缓存，等待拉取");
+            // 镜像模式不能沿用本地/内置来源选中的 AppID
+            clearSelectedGameForSourceSwitch();
+            return;
+        }
         String synced = p.getString(KEY_SYNCED_DATA, "");
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (String line : synced.split(";")) {
@@ -970,40 +986,80 @@ public class MainActivity extends BaseActivity {
             if (!seen.add(appid)) continue;
             gameList.add(new GameItem("", name, buildLocalUrl(appid)));
         }
-        if (gameList.isEmpty()) {
-            addLog("[local] 缓存为空 使用内置 AppID 列表");
-            StringBuilder sb = new StringBuilder();
-            for (String[] g : BUILTIN_GAMES) {
-                if (!seen.add(g[1])) continue;
-                gameList.add(new GameItem("", g[0], buildLocalUrl(g[1])));
-                if (sb.length() > 0) sb.append(";");
-                sb.append(g[0]).append("|").append(g[1]);
-            }
-            p.edit().putString(KEY_SYNCED_DATA, sb.toString()).apply();
-            try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        }
-        addLog("[local] games: " + gameList.size());
+        addLog("[镜像] 缓存 games: " + gameList.size());
         ensureValidSelection();
     }
 
-    /** 保证「当前选中游戏」的 URL 里带的是合法数字 AppID，否则换成列表第一个。 */
+    /** 切换 AppID 来源后清空旧来源的选中游戏，避免镜像模式继续使用本地 AppID。 */
+    private void clearSelectedGameForSourceSwitch() {
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .remove(SELECTED_GAME_NAME_KEY)
+                .remove(SELECTED_GAME_URL_KEY).apply();
+        selectedGameName = "";
+        selectedGameUrl = "";
+        updateSelectGameButtonText();
+    }
+
+    /** 本地模式：直接使用内置 AppID 列表（不读取镜像缓存）。 */
+    private void loadBuiltinGameList() {
+        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        gameList.clear();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        StringBuilder sb = new StringBuilder();
+        for (String[] g : BUILTIN_GAMES) {
+            if (!seen.add(g[1])) continue;
+            gameList.add(new GameItem("", g[0], buildLocalUrl(g[1])));
+            if (sb.length() > 0) sb.append(";");
+            sb.append(g[0]).append("|").append(g[1]);
+        }
+        p.edit().putString(KEY_SYNCED_DATA, sb.toString())
+                .putString(KEY_GAME_LIST_SOURCE, "local").apply();
+        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
+        addLog("[本地] 内置 AppID: " + gameList.size());
+        ensureValidSelection();
+    }
+
+    /**
+     * 保证当前选中的游戏属于当前列表（镜像/本地切换后不能继续沿用旧来源的 AppID），
+     * 否则选中列表第一个。
+     */
     private void ensureValidSelection() {
         if (gameList.isEmpty()) return;
         SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
         String saved = p.getString(SELECTED_GAME_URL_KEY, "");
-        if (!com.tencent.tim.TokenStore.sanitizeLoginUrl(saved).isEmpty()) {
-            if (selectedGameName == null || selectedGameName.isEmpty()) {
-                String name = com.tencent.tim.TokenStore.gameOfUrl(saved);
-                if (name != null && !name.isEmpty()) {
-                    saveSelectedGame(name, com.tencent.tim.TokenStore.sanitizeLoginUrl(saved));
+        String savedName = p.getString(SELECTED_GAME_NAME_KEY, selectedGameName == null ? "" : selectedGameName);
+        String savedAid = com.tencent.tim.TokenStore.appidOfUrl(saved);
+        for (GameItem g : gameList) {
+            if (savedName != null && !savedName.isEmpty() && g.name.equals(savedName)) {
+                selectGameSilently(g);
+                return;
+            }
+        }
+        if (savedAid != null && !savedAid.isEmpty()) {
+            for (GameItem g : gameList) {
+                String aid = com.tencent.tim.TokenStore.appidOfUrl(g.url);
+                if (savedAid.equals(aid)) {
+                    selectGameSilently(g);
                     return;
                 }
             }
-            return;
         }
         GameItem first = gameList.get(0);
         saveSelectedGame(first.name, first.url);
         addLog("[游戏] 已自动选择: " + first.name);
+    }
+
+    /** 仅同步选中态，不弹 Toast（列表刷新/来源校验时使用）。 */
+    private void selectGameSilently(GameItem g) {
+        if (g == null) return;
+        if (g.name.equals(selectedGameName) && g.url.equals(selectedGameUrl)) return;
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .putString(SELECTED_GAME_NAME_KEY, g.name)
+                .putString(SELECTED_GAME_URL_KEY, g.url).apply();
+        selectedGameName = g.name;
+        selectedGameUrl = g.url;
+        updateSelectGameButtonText();
+        addLog("[游戏] 已切换: " + g.name);
     }
 
 
@@ -1061,15 +1117,17 @@ public class MainActivity extends BaseActivity {
     /** 切换 AppID 来源：清掉上一模式的缓存后按当前选择重新加载。 */
     private void switchGameListSource() {
         gameListGeneration++;
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_SYNCED_DATA).apply();
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .remove(KEY_SYNCED_DATA)
+                .remove(KEY_GAME_LIST_SOURCE)
+                .remove(SELECTED_GAME_NAME_KEY)
+                .remove(SELECTED_GAME_URL_KEY).apply();
+        selectedGameName = "";
+        selectedGameUrl = "";
+        updateSelectGameButtonText();
         gameList.clear();
         try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        if (isMirrorAppidEnabled()) {
-            loadGameList();
-            loadGameListFromRepo();
-        } else {
-            loadGameList();
-        }
+        refreshGameList();
     }
 
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
@@ -1080,11 +1138,15 @@ public class MainActivity extends BaseActivity {
     };
 
     private void refreshGameList() {
-        // 先用本地缓存 / 内置 AppID 列表撑住界面；镜像 AppID 开启时才从 GitHub 仓库镜像后台刷新
-        addLog("[本地] 加载本地 AppID 列表");
-        loadGameList();
         if (isMirrorAppidEnabled()) {
+            // 镜像模式：只用镜像缓存 + 镜像拉取，不加载本地/内置 AppID
+            addLog("[镜像] 加载镜像 AppID 列表");
+            loadMirrorCachedGameList();
             loadGameListFromRepo();
+        } else {
+            // 本地模式：本地 AppID 就是内置 AppID
+            addLog("[本地] 使用内置 AppID 列表");
+            loadBuiltinGameList();
         }
     }
 
@@ -1139,7 +1201,7 @@ public class MainActivity extends BaseActivity {
                     return;
                 }
                 if (finalBody == null) {
-                    addLog("[镜像] 拉取失败，继续使用本地/内置列表");
+                    addLog("[镜像] 拉取失败，保留当前镜像列表（不回退本地/内置）");
                     return;
                 }
                 applyGameListText(finalBody);
@@ -1170,7 +1232,8 @@ public class MainActivity extends BaseActivity {
             return;
         }
         getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
-                .putString(KEY_SYNCED_DATA, cache.toString()).apply();
+                .putString(KEY_SYNCED_DATA, cache.toString())
+                .putString(KEY_GAME_LIST_SOURCE, "mirror").apply();
         try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
         gameList.clear();
         gameList.addAll(parsed);
