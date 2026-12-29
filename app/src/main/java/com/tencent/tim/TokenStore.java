@@ -16,17 +16,17 @@ public class TokenStore {
     /** 保存当前加密密钥的 SharedPreferences 名称。 */
     public static final String PREFS_NAME = "myPrefs";
     /** 旧版明文密钥字段：仅用于升级迁移，迁移后会从 SharedPreferences 删除。 */
-    private static final String KEY_TOKEN_ENC_LEGACY = "token_enc_key";
-    private static final String KEY_TOKEN_ENC_NEXT_LEGACY = "token_enc_key_next";
+    private static final String KEY_TOKEN_ENC_LEGACY = Sec.s("2e53fa428a34789621f118a023");
+    private static final String KEY_TOKEN_ENC_NEXT_LEGACY = Sec.s("2e53fa428a34789621f118a02363ff429c1f");
     /** 密钥校验哈希（盐 + PBKDF2，不含密钥明文）。 */
-    public static final String KEY_TOKEN_ENC_VERIFIER = "token_enc_verifier";
+    public static final String KEY_TOKEN_ENC_VERIFIER = Sec.s("2e53fa428a34789621f105a02855f74e8119");
     /** 被设备密钥包装后的加密密钥（不是明文）。 */
-    public static final String KEY_TOKEN_ENC_WRAPPED = "token_enc_wrapped";
+    public static final String KEY_TOKEN_ENC_WRAPPED = Sec.s("2e53fa428a34789621f104b73b4ce14280");
     /** 密钥轮换进行中的新密钥（中继）：校验哈希 + 包装密文。 */
-    public static final String KEY_TOKEN_ENC_NEXT_VERIFIER = "token_enc_next_verifier";
-    public static final String KEY_TOKEN_ENC_NEXT_WRAPPED = "token_enc_next_wrapped";
+    public static final String KEY_TOKEN_ENC_NEXT_VERIFIER = Sec.s("2e53fa428a34789621f11da02248ce518119749e2bcb01");
+    public static final String KEY_TOKEN_ENC_NEXT_WRAPPED = Sec.s("2e53fa428a34789621f11da02248ce50960a6d8827ca");
     /** 旧版默认密钥：只用于把老数据还原为明文，不再作为默认密钥使用。 */
-    private static final String LEGACY_DEFAULT_KEY = "123456";
+    private static final String LEGACY_DEFAULT_KEY = Sec.s("6b0ea213d15d");
     public static String lastError = "";
     public static android.content.Context appContext = null;
     private static final Object CRYPTO_LOCK = new Object();

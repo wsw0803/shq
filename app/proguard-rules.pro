@@ -26,5 +26,11 @@
 }
 -keep class com.tencent.tim.LoginWebBridge { *; }
 
-# 保留堆栈行号，方便崩溃堆栈定位
--keepattributes SourceFile,LineNumberTable
+# 安全相关类（TokenCrypto / TokenKeyVault / FingerprintAuth / TokenStore 等）故意不 keep，
+# 交给 R8 重命名、内联、裁剪；这里只保留 Android 组件与 JS 桥必需的规则。
+# 统一重打包到无意义包名，并允许修改访问权限以增强混淆。
+-repackageclasses 'o'
+-allowaccessmodification
+
+# 不保留行号与源文件名，降低逆向定位精度（崩溃堆栈将不带行号）
+-renamesourcefileattribute SourceFile

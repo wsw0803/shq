@@ -36,17 +36,17 @@ import android.security.keystore.KeyProperties;
  */
 final class TokenKeyVault {
 
-    private static final String PREFIX_KEYSTORE = "KS1:";
-    private static final String PREFIX_OBFUSCATED = "OB1:";
-    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
-    private static final String KEY_ALIAS = "shq_token_key_wrap_v1";
-    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final String PREFIX_KEYSTORE = Sec.s("116fa01d");
+    private static final String PREFIX_OBFUSCATED = Sec.s("157ea01d");
+    private static final String KEYSTORE_PROVIDER = Sec.s("1b52f5558b0279b327d720b1354ef4");
+    private static final String KEY_ALIAS = Sec.s("2954e0789004769d2cf118a02363e655851b428e73");
+    private static final String TRANSFORMATION = Sec.s("1b79c208a32850d70cc123a43e58f84983");
     private static final int VERSION = 1;
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
     private static final int TAG_BYTES = TAG_BITS / 8;
     private static final int KEY_BITS = 256;
-    private static final String DEVICE_SECRET_PREFIX = "shq-device-vault-v1|";
+    private static final String DEVICE_SECRET_PREFIX = Sec.s("2954e00a800e6b9121cb5eb33b49fd53c91d2c84");
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /** 串行化 Keystore 密钥的创建与加解密，避免并发首次生成密钥时互相干扰。 */
     private static final Object LOCK = new Object();

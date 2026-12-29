@@ -22,10 +22,10 @@ import javax.crypto.spec.SecretKeySpec;
 public final class TokenCrypto {
 
     /** 密文前缀，用于识别文件是否已加密。 */
-    public static final String MAGIC = "SHQENC1:";
+    public static final String MAGIC = Sec.s("0974c062aa282cc2");
 
-    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
-    private static final String KDF = "PBKDF2WithHmacSHA1";
+    private static final String TRANSFORMATION = Sec.s("1b79c208a32850d70cc123a43e58f84983");
+    private static final String KDF = Sec.s("0a7eda63a2594a9136c63ba83b5fc26fa55a");
     private static final int ITERATIONS = 10000;
     private static final int KEY_BITS = 256;
     private static final int SALT_BYTES = 16;
@@ -38,7 +38,7 @@ public final class TokenCrypto {
     private static final int VERIFIER_ITERATIONS_SHA1 = 100000;
     private static final int VERIFIER_BYTES = 32;
     /** 密钥校验串前缀：SHQV1:<算法>:<迭代次数>:<salt 十六进制>:<哈希十六进制>。 */
-    public static final String VERIFIER_PREFIX = "SHQV1:";
+    public static final String VERIFIER_PREFIX = Sec.s("0974c071d551");
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final SecureRandom RNG = new SecureRandom();
 
@@ -130,12 +130,12 @@ public final class TokenCrypto {
         int iterations;
         byte[] hash;
         try {
-            alg = "PBKDF2WithHmacSHA256";
+            alg = Sec.s("0a7eda63a2594a9136c63ba83b5fc26fa55928ce");
             iterations = VERIFIER_ITERATIONS_SHA256;
             hash = deriveVerifier(key, salt, iterations, alg);
         } catch (Exception sha256Missing) {
             // Android 8.0 以下没有 PBKDF2WithHmacSHA256，退回 SHA1
-            alg = "PBKDF2WithHmacSHA1";
+            alg = Sec.s("0a7eda63a2594a9136c63ba83b5fc26fa55a");
             iterations = VERIFIER_ITERATIONS_SHA1;
             try {
                 hash = deriveVerifier(key, salt, iterations, alg);
@@ -143,7 +143,7 @@ public final class TokenCrypto {
                 throw new IllegalStateException("verifier failed: " + e, e);
             }
         }
-        String tag = alg.endsWith("SHA256") ? "S256" : "S1";
+        String tag = alg.endsWith("SHA256") ? Sec.s("090ea411") : Sec.s("090d");
         return VERIFIER_PREFIX + tag + ":" + iterations + ":" + toHex(salt) + ":" + toHex(hash);
     }
 
@@ -158,8 +158,8 @@ public final class TokenCrypto {
         String[] parts = body.split(":");
         if (parts.length != 4) return false;
         String alg;
-        if ("S256".equals(parts[0])) alg = "PBKDF2WithHmacSHA256";
-        else if ("S1".equals(parts[0])) alg = "PBKDF2WithHmacSHA1";
+        if (Sec.s("090ea411").equals(parts[0])) alg = Sec.s("0a7eda63a2594a9136c63ba83b5fc26fa55928ce");
+        else if (Sec.s("090d").equals(parts[0])) alg = Sec.s("0a7eda63a2594a9136c63ba83b5fc26fa55a");
         else return false;
         int iterations;
         try {
@@ -208,7 +208,7 @@ public final class TokenCrypto {
             SecretKeyFactory factory = SecretKeyFactory.getInstance(KDF);
             byte[] raw = factory.generateSecret(spec).getEncoded();
             try {
-                return new SecretKeySpec(raw, "AES");
+                return new SecretKeySpec(raw, Sec.s("1b79c2"));
             } finally {
                 Arrays.fill(raw, (byte) 0);
             }
