@@ -1322,14 +1322,19 @@ private static boolean isExplicitToken(String p) {
         return list;
     }
 
-    /** 按时间倒序排列 Token 列表（最新在前；没有时间的排在最后；时间相同保持原顺序）。 */
-    public static void sortEntriesByTimeDesc(java.util.List<Entry> list) {
+    /** 按时间正序排列 Token 列表（最早在前；没有时间的排在最后；时间相同保持原顺序）。 */
+    public static void sortEntriesByTimeAsc(java.util.List<Entry> list) {
         if (list == null || list.size() < 2) return;
         java.util.Collections.sort(list, new java.util.Comparator<Entry>() {
             public int compare(Entry a, Entry b) {
                 String ta = a == null || a.time == null ? "" : a.time;
                 String tb = b == null || b.time == null ? "" : b.time;
-                return tb.compareTo(ta);
+                boolean ea = ta.isEmpty();
+                boolean eb = tb.isEmpty();
+                if (ea && eb) return 0;
+                if (ea) return 1;   // 没有时间的排最后
+                if (eb) return -1;
+                return ta.compareTo(tb); // 时间最早在前
             }
         });
     }

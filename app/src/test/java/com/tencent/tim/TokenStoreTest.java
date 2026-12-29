@@ -250,7 +250,7 @@ public class TokenStoreTest {
         assertEquals("capture", back.mode);
     }
 
-    @Test public void entriesAreSortedByTimeDescending() {
+    @Test public void entriesAreSortedByTimeAscending() {
         TokenStore.Entry older = TokenStore.parseLine("2026-11-13 10:00:00|" + APPID + "|" + PARAMS + "|capture", "王者");
         TokenStore.Entry newest = TokenStore.parseLine("2026-11-14 09:00:00|" + APPID + "|" + PARAMS + "|capture", "王者");
         TokenStore.Entry middle = TokenStore.parseLine("2026-11-13 12:00:00|" + APPID + "|" + PARAMS + "|capture", "王者");
@@ -260,10 +260,10 @@ public class TokenStoreTest {
         list.add(noTime);
         list.add(newest);
         list.add(middle);
-        TokenStore.sortEntriesByTimeDesc(list);
-        assertEquals("最新时间排第一", "2026-11-14 09:00:00", list.get(0).time);
-        assertEquals("次新时间排第二", "2026-11-13 12:00:00", list.get(1).time);
-        assertEquals("较早时间排第三", "2026-11-13 10:00:00", list.get(2).time);
+        TokenStore.sortEntriesByTimeAsc(list);
+        assertEquals("最早时间排第一", "2026-11-13 10:00:00", list.get(0).time);
+        assertEquals("中间时间排第二", "2026-11-13 12:00:00", list.get(1).time);
+        assertEquals("最晚时间排第三", "2026-11-14 09:00:00", list.get(2).time);
         assertEquals("没有时间的排最后", "", list.get(3).time);
     }
 

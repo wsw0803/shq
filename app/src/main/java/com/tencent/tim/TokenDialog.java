@@ -557,8 +557,8 @@ public class TokenDialog {
                              final boolean twoColumns) {
         box.removeAllViews();
         final List<TokenStore.Entry> list = TokenStore.loadGame(game);
-        // 按时间倒序：最新抓到的/导入的排在最前面
-        TokenStore.sortEntriesByTimeDesc(list);
+        // 按时间正序：时间最早的排在最上面
+        TokenStore.sortEntriesByTimeAsc(list);
         tip.setText(game + " · " + list.size() + " 个账号" + (cb == null ? "" : " · 点击即登录"));
         if (list.isEmpty()) {
             return;
@@ -610,18 +610,26 @@ public class TokenDialog {
         lp.bottomMargin = dp(c, 10);
         card.setLayoutParams(lp);
 
+        LinearLayout body = new LinearLayout(c);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout info = new LinearLayout(c);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView head = new TextView(c);
         head.setText(TextUtils.isEmpty(e.time) ? "未记录时间" : e.time);
         head.setTextColor(0xFF34D399);
         head.setTextSize(11);
-        card.addView(head);
+        info.addView(head);
 
         TextView tk = new TextView(c);
         tk.setText("access_token  " + e.shortToken());
         tk.setTextColor(0xFFE6EEF8);
         tk.setTextSize(10);
         tk.setPadding(0, dp(c, 4), 0, dp(c, 6));
-        card.addView(tk);
+        info.addView(tk);
 
         if (!TextUtils.isEmpty(e.note)) {
             TextView nt = new TextView(c);
@@ -629,55 +637,67 @@ public class TokenDialog {
             nt.setTextColor(0xFFFBBF24);
             nt.setTextSize(11);
             nt.setPadding(0, 0, 0, dp(c, 6));
-            card.addView(nt);
+            info.addView(nt);
         }
+        body.addView(info);
 
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        // 右侧操作列：复制本账号 / 备注 / 删除 依次竖排
+        LinearLayout actions = new LinearLayout(c);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        actions.setGravity(Gravity.END);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.leftMargin = dp(c, 8);
+        actions.setLayoutParams(alp);
 
         TextView copy = new TextView(c);
         copy.setText("复制本账号");
         copy.setTextColor(0xFF34D399);
         copy.setTextSize(12);
-        copy.setPadding(0, dp(c, 10), dp(c, 12), dp(c, 10));
+        copy.setGravity(Gravity.END);
+        copy.setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4));
         copy.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { TokenStore.copy(e.game + "账号", segment(e), c); }
         });
-        row.addView(copy);
+        actions.addView(copy);
 
         TextView noteBtn = new TextView(c);
         noteBtn.setText("备注");
         noteBtn.setTextColor(0xFFFBBF24);
         noteBtn.setTextSize(12);
-        noteBtn.setPadding(dp(c, 10), dp(c, 10), dp(c, 6), dp(c, 10));
+        noteBtn.setGravity(Gravity.END);
+        noteBtn.setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4));
         noteBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showNoteDialog(c, e, dlg, cb); }
         });
-        row.addView(noteBtn);
+        actions.addView(noteBtn);
 
         TextView del = new TextView(c);
         del.setText("删除");
         del.setTextColor(0xFFF87171);
         del.setTextSize(12);
-        del.setPadding(dp(c, 10), dp(c, 10), dp(c, 6), dp(c, 10));
+        del.setGravity(Gravity.END);
+        del.setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4));
         del.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { confirmDelete(c, e, dlg, cb); }
         });
-        row.addView(del);
+        actions.addView(del);
 
         if (cb != null) {
             TextView use = new TextView(c);
             use.setText("用此账号登录 →");
             use.setTextColor(0xFF22D3EE);
             use.setTextSize(12);
-            use.setPadding(dp(c, 10), dp(c, 10), 0, dp(c, 10));
+            use.setGravity(Gravity.END);
+            use.setPadding(dp(c, 8), dp(c, 4), 0, dp(c, 4));
             use.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { dlg.dismiss(); cb.onPick(e); }
             });
-            row.addView(use);
+            actions.addView(use);
         }
-        card.addView(row);
+
+        body.addView(actions);
+        card.addView(body);
         return card;
     }
 
