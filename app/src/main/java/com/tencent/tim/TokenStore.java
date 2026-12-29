@@ -378,7 +378,13 @@ public class TokenStore {
                 && !safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "").isEmpty();
     }
 
-    /** 校验用户输入的密钥是否与保存的校验哈希匹配（纯计算，不读写文件）。 */
+    /**
+     * 校验用户输入的密钥是否与保存的校验哈希匹配，并与设备包装的密钥做一致性检查。
+     *
+     * 只改 SharedPreferences 里的哈希是没用的：包装密钥能解开但和输入不一致时直接判失败；
+     * 即使包装密钥也一起被伪造，后续设置/清除仍需用该密钥解开旧 Token 文件，解不开会中止，
+     * 因此无法靠改 prefs 改掉密钥或读出旧 Token。
+     */
     public static boolean verifyEncryptionKey(String candidate) {
         if (candidate == null) return false;
         String c = candidate.trim();
@@ -387,7 +393,14 @@ public class TokenStore {
         if (sp == null) return false;
         String verifier = safeGet(sp, KEY_TOKEN_ENC_VERIFIER, "");
         if (verifier.isEmpty()) return false;
-        return TokenCrypto.verifyKey(c, verifier);
+        if (!TokenCrypto.verifyKey(c, verifier)) return false;
+        // 设备包装密钥能解开时，必须与输入的密钥一致；不一致说明哈希或包装密钥被改过
+        String wrapped = safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "");
+        if (!wrapped.isEmpty()) {
+            String stored = TokenKeyVault.unwrap(appContext, wrapped);
+            if (stored != null && !stored.equals(c)) return false;
+        }
+        return true;
     }
 
     /**
