@@ -191,7 +191,7 @@
                         android:minHeight="0dp" />
                 </LinearLayout>
 
-                <!-- 伪装正常扫码登录 & 抓号/上号悬浮窗 开关（同一行） -->
+                <!-- 伪扫码登录 & 模式切换悬浮窗 开关（同一行） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -203,7 +203,7 @@
                         android:layout_height="50dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="4dp"
-                        android:text="伪装正常扫码登录: 关闭"
+                        android:text="伪扫码登录: 关闭"
                         android:textSize="11sp"
                         android:textColor="@color/text_primary"
                         android:background="@drawable/glass_card"
@@ -222,7 +222,7 @@
                         android:layout_height="50dp"
                         android:layout_weight="1"
                         android:layout_marginStart="4dp"
-                        android:text="抓号/上号悬浮窗: 开启"
+                        android:text="模式切换悬浮窗: 开启"
                         android:textSize="11sp"
                         android:textColor="@color/text_primary"
                         android:background="@drawable/glass_card"

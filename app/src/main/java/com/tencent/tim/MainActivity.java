@@ -968,14 +968,14 @@ public class MainActivity extends BaseActivity {
 
     private void updateFakeQrLoginButton() {
         if (fakeQrLoginButton == null) return;
-        fakeQrLoginButton.setText(isFakeQrLoginEnabled() ? "伪装正常扫码登录: 开启" : "伪装正常扫码登录: 关闭");
+        fakeQrLoginButton.setText(isFakeQrLoginEnabled() ? "伪扫码登录: 开启" : "伪扫码登录: 关闭");
     }
 
     private void toggleFakeQrLogin() {
         boolean next = !isFakeQrLoginEnabled();
         getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FAKE_QR_LOGIN, next).apply();
         updateFakeQrLoginButton();
-        addLog("[模式] 伪装正常扫码登录已" + (next ? "开启" : "关闭"));
+        addLog("[模式] 伪扫码登录已" + (next ? "开启" : "关闭"));
     }
 
     private boolean isFloatingSwitchEnabled() {
@@ -984,14 +984,14 @@ public class MainActivity extends BaseActivity {
 
     private void updateFloatingSwitchButton() {
         if (floatingSwitchButton == null) return;
-        floatingSwitchButton.setText(isFloatingSwitchEnabled() ? "抓号/上号悬浮窗: 开启" : "抓号/上号悬浮窗: 关闭");
+        floatingSwitchButton.setText(isFloatingSwitchEnabled() ? "模式切换悬浮窗: 开启" : "模式切换悬浮窗: 关闭");
     }
 
     private void toggleFloatingSwitch() {
         boolean next = !isFloatingSwitchEnabled();
         getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FLOATING_SWITCH, next).apply();
         updateFloatingSwitchButton();
-        addLog("[模式] 抓号/上号悬浮窗已" + (next ? "开启" : "关闭"));
+        addLog("[模式] 模式切换悬浮窗已" + (next ? "开启" : "关闭"));
     }
 
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
