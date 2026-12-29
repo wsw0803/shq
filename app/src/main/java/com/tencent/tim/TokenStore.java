@@ -404,8 +404,7 @@ public class TokenStore {
     }
 
     /**
-     * 设置新的加密密钥：把 rootDir 下所有 .txt / .txt.bak 与 Download/WEI/数据.txt
-     * 全部重新加密成新密钥的密文，全部成功后才保存新密钥（保存的是校验哈希与设备包装密文，不是明文）。
+     * 设置新的加密密钥：把 rootDir 下所有 .txt / .txt.bak 全部重新加密成新密钥的密文，全部成功后才保存新密钥（保存的是校验哈希与设备包装密文，不是明文）。
      *
      * 先完整读一遍并解密全部文件；任何一个无法解密（密钥不匹配）直接中止，
      * 不修改任何文件、不保存新密钥。写入阶段先全部写成临时文件，再逐个原子替换，
@@ -711,7 +710,10 @@ public class TokenStore {
         removePrefs(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, KEY_TOKEN_ENC_NEXT_WRAPPED, KEY_TOKEN_ENC_NEXT_LEGACY);
     }
 
-    /** 收集所有 token 文件：rootDir 下 .txt 与 .txt.bak，以及 Download/WEI/数据.txt。 */
+    /**
+     * 收集应用内需要随密钥加密的 token 文件：rootDir 下 .txt 与 .txt.bak。
+     * 注意：Download/WEI/数据.txt 是用户导出/分享用的明文汇总文件，不参与密钥轮换加密。
+     */
     private static void collectTokenFiles(java.util.List<File> out) {
         try {
             File[] fs = rootDir().listFiles();
@@ -730,10 +732,6 @@ public class TokenStore {
                     if (low.endsWith(".txt") || low.endsWith(".txt.bak")) out.add(f);
                 }
             }
-        } catch (Throwable ignored) {}
-        try {
-            File exp = new File(new File(downloadDir(), ROOT_NAME), FILE_NAME);
-            if (exp.isFile() && !out.contains(exp)) out.add(exp);
         } catch (Throwable ignored) {}
     }
 
@@ -1708,13 +1706,9 @@ private static boolean isExplicitToken(String p) {
                     n++;
                 }
             }
-            // 已设置密钥时导出文件同样加密保存；未设置密钥时按明文保存
-            String key = getEncryptionKey();
-            if (key == null && hasEncryptionKey()) {
-                lastError = "密钥校验失败，无法导出";
-                return 0;
-            }
-            String data = key == null ? sb.toString() : TokenCrypto.encrypt(sb.toString(), key);
+            // 导出文件固定为明文，便于用户查看、分享和导入；
+            // 应用内 WEI/*.txt 与 .bak 仍按当前密钥加密保存，不受影响。
+            String data = sb.toString();
             File tmp = new File(outFile.getAbsolutePath() + ".tmp");
             writeText(tmp, data);
             if (!tmp.renameTo(outFile)) {
