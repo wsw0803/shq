@@ -266,7 +266,6 @@ public class AgentActivity extends BaseActivity {
                 modeSwitch = null;
             }
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("ModeSwitch", "updateModeSwitch", "悬浮窗显示失败", t);
         }
     }
 
@@ -287,7 +286,6 @@ public class AgentActivity extends BaseActivity {
             Toast.makeText(this, "已切换到" + ("login".equals(newMode) ? "上号模式" : "抓号模式"),
                     Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("ModeSwitch", "switchMode", "切换模式失败: " + newMode, t);
         }
     }
 
@@ -309,7 +307,6 @@ public class AgentActivity extends BaseActivity {
                 webView.loadUrl("about:blank");
             }
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("ModeSwitch", "stopCurrentLoginClient", "停止旧登录页失败", t);
         }
     }
 
@@ -317,14 +314,10 @@ public class AgentActivity extends BaseActivity {
     private void loadLoginPage() {
         String url = getLoginUrl();
         if (url == null || url.isEmpty()) {
-            com.tencent.tim.Diag.fail("Login", "AgentActivity.loadLoginPage",
-                    "getLoginUrl 返回空；selected_game_name=" + getSelectedGameName()
-                            + " saved_url=" + getSharedPreferences("myPrefs", MODE_PRIVATE).getString("selected_game_url", ""));
             Toast.makeText(this, "未获取到游戏 AppID，请返回重新选择游戏", Toast.LENGTH_LONG).show();
             onLoginAppidMissing("");
             return;
         }
-        com.tencent.tim.Diag.step("Login", "AgentActivity.loadLoginPage", "加载登录页 url=" + url);
         webView.loadUrl(url);
     }
 
@@ -333,7 +326,6 @@ public class AgentActivity extends BaseActivity {
         if (webView == null) return;
         String url = getLoginUrl();
         if (url == null || url.isEmpty()) {
-            com.tencent.tim.Diag.fail("Login", "AgentActivity.retryLogin", "重试仍拿不到 AppID，退出登录页");
             Toast.makeText(this, "仍未获取到游戏 AppID，请返回重新选择游戏", Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -363,7 +355,6 @@ public class AgentActivity extends BaseActivity {
                             .setCancelable(false)
                             .show();
                 } catch (Throwable t) {
-                    com.tencent.tim.Diag.fail("Login", "AgentActivity.onLoginAppidMissing", "弹窗失败", t);
                     Toast.makeText(AgentActivity.this, "无法获取 AppID，请返回重新选择游戏", Toast.LENGTH_LONG).show();
                     try {
                         finish();
@@ -465,12 +456,6 @@ public class AgentActivity extends BaseActivity {
                     // 记一笔并按实际加载的登录页为准，避免 token 记到别的游戏名下。
                     String callbackAppid = appidFrom(url);
                     String pageAppid = com.tencent.tim.TokenStore.appidOfUrl(getLoginUrl());
-                    if (!callbackAppid.isEmpty() && !pageAppid.isEmpty()
-                            && !callbackAppid.equals(pageAppid)) {
-                        com.tencent.tim.Diag.fail("Login", "appidMismatch",
-                                "登录页 appid=" + pageAppid + " 回调 appid=" + callbackAppid
-                                        + " game=" + getSelectedGameName());
-                    }
                     String finalAppid = callbackAppid.isEmpty() ? pageAppid : callbackAppid;
                     saveAccountToFile(saved, finalAppid, currentMode != null ? currentMode : "抓号模式",
                             autoFakeLogin, new Runnable() {
@@ -489,11 +474,7 @@ public class AgentActivity extends BaseActivity {
 
                 if ("login".equals(currentMode)) {
                     new android.os.Handler().postDelayed(() -> finish(), 1200);
-                } else if (autoFakeLogin) {
-                    // token 已正常记录，静默完成上号：不显示「继续抓下一个」、不弹提示
-                    com.tencent.tim.Diag.step("Login", "autoFakeLogin",
-                            "抓号自登：token 已记录，静默返回上号结果");
-                } else {
+                } else if (!autoFakeLogin) {
                     // 抓号模式不自动退出：留在这里点一下就能换下一个号，
                     // 省掉每次重开页面（重开要重新拉 HTML + 重新生成二维码）。
                     showNextBar();
@@ -540,7 +521,6 @@ public class AgentActivity extends BaseActivity {
             if (barNext != null) barNext.setVisibility(View.GONE);
             reloadForNewQr();
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("Login", "startNextAccount", "换号失败", t);
         }
     }
 
@@ -561,11 +541,9 @@ public class AgentActivity extends BaseActivity {
             // 每次重载都复位一次：漏掉的话 tokenGot 还是 true，看门狗不会再计时
             if (loginClient != null) loginClient.resetForNext();
             clearLoginState();
-            com.tencent.tim.Diag.step("Login", "reloadForNewQr", "已清登录态，重新拉取登录页（生成新二维码）");
             webView.loadUrl(url);
             Toast.makeText(this, "已清登录态，请扫码", Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("Login", "reloadForNewQr", "换号重载失败", t);
         }
     }
 
@@ -581,9 +559,7 @@ public class AgentActivity extends BaseActivity {
             android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
             cm.removeAllCookies(null);
             cm.flush();
-            com.tencent.tim.Diag.step("Login", "clearLoginState", "已清除 Cookie");
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("Login", "clearLoginState", "清除 Cookie 失败", t);
         }
     }
 
@@ -662,8 +638,6 @@ public class AgentActivity extends BaseActivity {
                     if (ok) {
                         if (!silent) {
                             Toast.makeText(AgentActivity.this, "已保存 " + g + " appid=" + aidShown + " -> " + com.tencent.tim.TokenStore.gameFile(g).getAbsolutePath(), Toast.LENGTH_LONG).show();
-                        } else {
-                            com.tencent.tim.Diag.step("Login", "saveAccountToFile", "已静默记录 " + g + " appid=" + aidShown);
                         }
                         if (onSaved != null) onSaved.run();
                     } else {

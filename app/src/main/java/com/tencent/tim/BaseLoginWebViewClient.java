@@ -110,7 +110,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         public void run() {
             if (cancelled || tokenGot || watchdogFired) return;
             watchdogFired = true;
-            com.tencent.tim.Diag.fail("Login", "watchdog.90s", "90 秒未捕获 token，将重载一次；url=" + lastUrlForDiag());
             toast("登录页 90 秒内没有返回结果，已自动重载一次");
             try {
                 WebView v = lastView;
@@ -124,19 +123,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     };
 
     private WebView lastView;
-
-    /** 诊断日志用：拿当前页 URL，任何异常都退化成 "-"。 */
-    private String lastUrlForDiag() {
-        try {
-            WebView v = lastView;
-            if (v != null) {
-                String u = v.getUrl();
-                if (u != null && !u.isEmpty()) return u;
-            }
-        } catch (Throwable ignored) {
-        }
-        return "-";
-    }
 
     /** 登录弹窗的 chrome 客户端，拿到 token 后把弹窗收起来。 */
     private LoginChromeClient chrome;
@@ -175,7 +161,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         lastTokenAt = 0L;
         qrTicks = 0;
         qrState = "";
-        com.tencent.tim.Diag.step("Login", "resetForNext", "已复位，准备抓下一个号");
     }
 
     /**
@@ -206,17 +191,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
             lastTokenUrl = url;
             lastTokenAt = now;
             tokenGot = true;
-            try {
-                int at = url == null ? -1 : url.indexOf("access_token=");
-                String tail = "";
-                if (url != null) {
-                    int end = url.indexOf('&', at);
-                    String tk = at < 0 ? url : url.substring(at + 13, end < 0 ? url.length() : end);
-                    tail = "len=" + tk.length();
-                }
-                com.tencent.tim.Diag.step("Login", "deliver", "捕获到 token " + tail);
-            } catch (Throwable ignored) {
-            }
             if (chrome != null) { try { chrome.closePopup(); } catch (Throwable ignored) { } }
         }
         try {
@@ -234,7 +208,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
                         try {
                             activity.performLogin(token);
                         } catch (Throwable t) {
-                            com.tencent.tim.Diag.fail("Login", "performLogin", "登录处理异常", t);
                             toast("登录处理异常: " + t);
                         }
                     }
@@ -247,7 +220,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
                         try {
                             activity.performLogin(token);
                         } catch (Throwable t) {
-                            com.tencent.tim.Diag.fail("Login", "performLogin", "登录处理异常", t);
                             toast("登录处理异常: " + t);
                         }
                     }
@@ -411,30 +383,11 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         }
         // 密集试探会回调很多次，只在状态真的变了时落盘，避免日志被刷爆
         if (!v.equals(qrState)) {
-            logQr("guard " + qrState + " -> " + v);
             qrState = v;
         }
         if ("QR_SWITCHED".equals(v) && !qrSwitchedNotified) {
             qrSwitchedNotified = true;
             toast("已切换到扫码登录");
-        }
-        if ("QR_FALLBACK".equals(v)) {
-            com.tencent.tim.Diag.fail("Login", "onQrGuardResult",
-                    "二维码 7 秒内未就绪，已回退账号密码登录 url=" + lastUrlForDiag());
-        }
-        if ("NOQR".equals(v) || "JS_ERROR".equals(v)) {
-            com.tencent.tim.Diag.fail("Login", "onQrGuardResult", "扫码面板不可用: " + v + " url=" + lastUrlForDiag());
-        }
-    }
-
-    /** 把扫码面板的状态写进 qr_debug.txt，方便远程排查「不显示二维码」这类只在真机上出现的问题。 */
-    private void logQr(String msg) {
-        try {
-            java.io.File f = new java.io.File(com.tencent.tim.TokenStore.rootDir(), "qr_debug.txt");
-            java.io.FileWriter w = new java.io.FileWriter(f, true);
-            w.write(new java.text.SimpleDateFormat("MM-dd HH:mm:ss").format(new java.util.Date()) + " " + msg + "\n");
-            w.close();
-        } catch (Throwable ignored) {
         }
     }
 
@@ -450,7 +403,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         }
         if (v.contains("APPID_ERROR") && !appidErrorNotified) {
             appidErrorNotified = true;
-            com.tencent.tim.Diag.fail("Login", "onHealthResult", "页面出现「无法获取appid」类文案；url=" + lastUrlForDiag());
             try {
                 handler.removeCallbacks(watchdog);
             } catch (Throwable ignored) {
@@ -535,10 +487,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
         if (!deliver(view, url) && view != null) {
             deliver(view, view.getUrl());
         }
-        try {
-            if (url != null && url.indexOf("xlogin") >= 0) logQr("load " + url);
-        } catch (Throwable ignored) {
-        }
         scheduleHealthChecks(view);
         scheduleQrGuard(view);
     }
@@ -547,8 +495,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     @SuppressWarnings("deprecation")
     public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
         super.onReceivedError(view, errorCode, description, failingUrl);
-        com.tencent.tim.Diag.fail("Login", "onReceivedError(deprecated)",
-                "code=" + errorCode + " desc=" + description + " url=" + failingUrl);
         if (!errorToastShown) {
             errorToastShown = true;
             toast("页面加载失败(" + errorCode + "): " + description);
@@ -558,18 +504,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
     @Override
     public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
         super.onReceivedError(view, request, error);
-        try {
-            String u = request == null ? "?" : String.valueOf(request.getUrl());
-            String d0 = error == null ? "?" : String.valueOf(error.getDescription());
-            int c0 = error == null ? -1 : error.getErrorCode();
-            boolean main = request != null && request.isForMainFrame();
-            if (main) {
-                com.tencent.tim.Diag.fail("Login", "onReceivedError", "main=true code=" + c0 + " desc=" + d0 + " url=" + u);
-            } else {
-                com.tencent.tim.Diag.warn("Login", "onReceivedError", "子资源失败 code=" + c0 + " desc=" + d0 + " url=" + u);
-            }
-        } catch (Throwable ignored) {
-        }
         if (request != null && request.isForMainFrame() && !errorToastShown) {
             errorToastShown = true;
             String d = "";
@@ -588,7 +522,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
             crashed = detail == null || detail.didCrash();
         } catch (Throwable ignored) {
         }
-        com.tencent.tim.Diag.fail("Login", "onRenderProcessGone", "didCrash=" + crashed + " url=" + lastUrlForDiag());
         toast("WebView 渲染进程崩溃，正在自动恢复界面");
         try {
             handler.removeCallbacks(watchdog);
@@ -641,7 +574,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
             return false;
         }
         if (low.startsWith("auth:")) {
-            com.tencent.tim.Diag.fail("Login", "handleUrl.auth", "回调缺少 access_token: " + url);
             toast("登录回调缺少 access_token: " + url);
             return true;
         }
@@ -652,7 +584,6 @@ public abstract class BaseLoginWebViewClient extends WebViewClient {
             intent.setComponent(null);
             activity.startActivity(intent);
         } catch (Throwable t) {
-            com.tencent.tim.Diag.fail("Login", "handleUrl.intent", "无法处理的跳转: " + url, t);
             toast("无法处理的跳转: " + url);
         }
         return true;

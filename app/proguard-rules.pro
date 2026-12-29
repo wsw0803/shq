@@ -26,5 +26,5 @@
 }
 -keep class com.tencent.tim.LoginWebBridge { *; }
 
-# 保留堆栈行号，方便诊断日志定位问题
+# 保留堆栈行号，方便崩溃堆栈定位
 -keepattributes SourceFile,LineNumberTable

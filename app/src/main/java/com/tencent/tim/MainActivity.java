@@ -1054,8 +1054,6 @@ public class MainActivity extends BaseActivity {
             final String finalError = lastError;
             runOnUiThread(() -> {
                 if (finalBody == null) {
-                    com.tencent.tim.Diag.warn("GameList", "loadGameListFromRepo",
-                            "镜像列表拉取失败，继续使用本地/内置列表: " + finalError);
                     addLog("[镜像] 拉取失败，继续使用本地/内置列表");
                     return;
                 }
@@ -1083,7 +1081,6 @@ public class MainActivity extends BaseActivity {
             cache.append(name).append("|").append(appid);
         }
         if (parsed.isEmpty()) {
-            com.tencent.tim.Diag.warn("GameList", "applyGameListText", "镜像列表格式无效，继续使用本地/内置列表");
             addLog("[镜像] 列表格式无效，继续使用本地/内置列表");
             return;
         }
@@ -1232,7 +1229,6 @@ public class MainActivity extends BaseActivity {
             // 1) 并发的实时 raw 镜像（带时间戳绕过 CDN 缓存），新版本发布后可立刻检测到
             final Object lock = new Object();
             final java.util.List<java.util.List<ReleaseInfo>> newerLists = new java.util.ArrayList<>();
-            final java.util.List<String> newerEndpoints = new java.util.ArrayList<>();
             final boolean[] anySuccess = {false};
             final String[] lastError = {""};
             final int[] pending = {UPDATE_MIRRORS.length};
@@ -1247,13 +1243,11 @@ public class MainActivity extends BaseActivity {
                                 anySuccess[0] = true;
                                 if (!list.isEmpty()) {
                                     newerLists.add(list);
-                                    newerEndpoints.add(base);
                                     lock.notifyAll();
                                 }
                             }
                         } catch (Throwable t) {
                             synchronized (lock) { lastError[0] = String.valueOf(t); }
-                            Diag.warn("Update", "check", "镜像失败 " + base + " : " + t);
                         } finally {
                             synchronized (lock) {
                                 pending[0]--;
@@ -1265,7 +1259,6 @@ public class MainActivity extends BaseActivity {
             }
 
             java.util.List<ReleaseInfo> newer = null;
-            String usedEndpoint = "";
             synchronized (lock) {
                 long deadline = startedAt + 4500L;
                 while (newerLists.isEmpty() && pending[0] > 0) {
@@ -1281,7 +1274,6 @@ public class MainActivity extends BaseActivity {
                         }
                     }
                     newer = newerLists.get(best);
-                    usedEndpoint = newerEndpoints.get(best);
                 }
             }
 
@@ -1290,11 +1282,9 @@ public class MainActivity extends BaseActivity {
                 try {
                     String body = httpGet(UPDATE_API, 4000, 6000);
                     newer = parseReleases(body, installed, UPDATE_API);
-                    usedEndpoint = UPDATE_API;
                     anySuccess[0] = true;
                 } catch (Throwable t) {
                     lastError[0] = String.valueOf(t);
-                    Diag.warn("Update", "check", "API 失败: " + t);
                 }
             }
 
@@ -1303,30 +1293,24 @@ public class MainActivity extends BaseActivity {
                 try {
                     String body = httpGet(withCacheBust(UPDATE_JSDELIVR), 4000, 6000);
                     newer = parseReleases(body, installed, UPDATE_JSDELIVR);
-                    usedEndpoint = UPDATE_JSDELIVR;
                     anySuccess[0] = true;
                 } catch (Throwable t) {
                     lastError[0] = String.valueOf(t);
-                    Diag.warn("Update", "check", "jsDelivr 失败: " + t);
                 }
             }
 
             final long elapsed = System.currentTimeMillis() - startedAt;
             if (!anySuccess[0] || newer == null) {
-                final String why = lastError[0];
-                Diag.fail("Update", "check", "全部镜像失败: " + why);
                 act.runOnUiThread(() -> Toast.makeText(act, "检查更新失败：网络不通或镜像不可用", Toast.LENGTH_SHORT).show());
                 return;
             }
 
             if (newer.isEmpty()) {
-                Diag.step("Update", "check", "已是最新 " + installed + " via " + usedEndpoint + " (" + elapsed + "ms)");
                 final String msg = "已是最新版本 " + installed + "（" + elapsed + "ms）";
                 act.runOnUiThread(() -> Toast.makeText(act, msg, Toast.LENGTH_SHORT).show());
                 return;
             }
 
-            Diag.step("Update", "check", "发现 " + newer.size() + " 个新版本 via " + usedEndpoint + " (" + elapsed + "ms)");
             java.util.Collections.sort(newer, (x, y) -> -compareVersion(x.version, y.version));
             final java.util.List<ReleaseInfo> list = newer;
             act.runOnUiThread(() -> showUpdateDialog(act, list));
