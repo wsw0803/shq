@@ -455,7 +455,7 @@ public class AgentActivity extends BaseActivity {
                 String saved = normalizeAuthUrl(url);
                 saveRawDataToPreferences(saved);
 
-                // 伪扫码登录：抓号模式扫完码后，后台静默用抓到的 token 完成上号
+                // 抓号自登：抓号模式扫完码后，后台静默用抓到的 token 完成上号
                 final boolean autoFakeLogin = "capture".equals(currentMode)
                         && getSharedPreferences("myPrefs", MODE_PRIVATE)
                                 .getBoolean("fake_normal_qr_login", false);
@@ -492,7 +492,7 @@ public class AgentActivity extends BaseActivity {
                 } else if (autoFakeLogin) {
                     // token 已正常记录，静默完成上号：不显示「继续抓下一个」、不弹提示
                     com.tencent.tim.Diag.step("Login", "autoFakeLogin",
-                            "伪扫码登录：token 已记录，静默返回上号结果");
+                            "抓号自登：token 已记录，静默返回上号结果");
                 } else {
                     // 抓号模式不自动退出：留在这里点一下就能换下一个号，
                     // 省掉每次重开页面（重开要重新拉 HTML + 重新生成二维码）。
