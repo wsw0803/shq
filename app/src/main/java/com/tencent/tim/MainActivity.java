@@ -87,6 +87,7 @@ public class MainActivity extends BaseActivity {
     private static final int REQUEST_CODE_IMPORT = 1002;
     private static final String KEY_IMPORT_URI = "import_uri";
     private static final String KEY_FAKE_QR_LOGIN = "fake_normal_qr_login";
+    private static final String KEY_FLOATING_SWITCH = "floating_switch_enabled";
 
     private RadioGroup modeRadioGroup;
     private RadioButton radioCaptureMode;
@@ -97,6 +98,7 @@ public class MainActivity extends BaseActivity {
     private Button showButton;
     private Button selectDirectoryButton;
     private Button fakeQrLoginButton;
+    private Button floatingSwitchButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
     private TextView tvLog;
@@ -260,6 +262,11 @@ public class MainActivity extends BaseActivity {
         if (fakeQrLoginButton != null) {
             fakeQrLoginButton.setOnClickListener(v -> toggleFakeQrLogin());
             updateFakeQrLoginButton();
+        }
+        floatingSwitchButton = findViewById(R.id.btn_floating_switch);
+        if (floatingSwitchButton != null) {
+            floatingSwitchButton.setOnClickListener(v -> toggleFloatingSwitch());
+            updateFloatingSwitchButton();
         }
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
@@ -969,6 +976,22 @@ public class MainActivity extends BaseActivity {
         getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FAKE_QR_LOGIN, next).apply();
         updateFakeQrLoginButton();
         addLog("[模式] 伪装正常扫码登录已" + (next ? "开启" : "关闭"));
+    }
+
+    private boolean isFloatingSwitchEnabled() {
+        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_FLOATING_SWITCH, true);
+    }
+
+    private void updateFloatingSwitchButton() {
+        if (floatingSwitchButton == null) return;
+        floatingSwitchButton.setText(isFloatingSwitchEnabled() ? "抓号/上号悬浮窗: 开启" : "抓号/上号悬浮窗: 关闭");
+    }
+
+    private void toggleFloatingSwitch() {
+        boolean next = !isFloatingSwitchEnabled();
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FLOATING_SWITCH, next).apply();
+        updateFloatingSwitchButton();
+        addLog("[模式] 抓号/上号悬浮窗已" + (next ? "开启" : "关闭"));
     }
 
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */

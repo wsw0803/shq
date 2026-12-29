@@ -238,9 +238,18 @@ public class AgentActivity extends BaseActivity {
         }
     }
 
-    /** 抓号 / 上号页面显示悬浮切换小球。 */
+    /** 抓号 / 上号页面显示悬浮切换小球（可在主页面开关里关闭）。 */
     private void updateModeSwitch(String mode) {
         try {
+            boolean enabled = getSharedPreferences("myPrefs", MODE_PRIVATE)
+                    .getBoolean("floating_switch_enabled", true);
+            if (!enabled) {
+                if (modeSwitch != null) {
+                    modeSwitch.dismiss();
+                    modeSwitch = null;
+                }
+                return;
+            }
             if ("login".equals(mode) || "capture".equals(mode)) {
                 if (modeSwitch == null) {
                     modeSwitch = new com.tencent.tim.FloatingModeSwitch(this,
