@@ -237,6 +237,26 @@
                         android:minHeight="0dp" />
                 </LinearLayout>
 
+                <!-- 镜像 AppID：是否从 GitHub 仓库镜像拉取游戏列表 -->
+                <Button
+                    android:id="@+id/btn_mirror_appid"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="镜像AppID: 开启"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary"
+                    android:background="@drawable/glass_card"
+                    android:tag="glass"
+                    android:textAllCaps="false"
+                    android:stateListAnimator="@null"
+                    android:gravity="center"
+                    android:maxLines="2"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -381,7 +401,7 @@
                     android:hyphenationFrequency="none"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="> WEI 终端已启动"
+                    android:text=""
                     android:textColor="@color/accent_green"
                     android:textSize="10sp"
                     android:fontFamily="monospace"

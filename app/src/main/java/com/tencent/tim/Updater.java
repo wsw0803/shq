@@ -56,7 +56,7 @@ single() 成功时已经完成 part -> out 的转换并 return true，
  */
 public class Updater {
 
-    private static final int THREADS = 8;
+    private static final int THREADS = 12;
     /** 每个分片最近一次真正收到数据的时刻，用于判断「假死」。 */
     private static final long[] lastProgress = new long[THREADS];
     private static final long MIN_SIZE = 50000L;
@@ -236,7 +236,7 @@ public class Updater {
                     HttpURLConnection c = null;
                     long started = System.currentTimeMillis();
                     try {
-                        c = open(u, 0, 0, 5000, 8000);
+                        c = open(u, 0, 0, 3500, 5000);
                         int code = c.getResponseCode();
                         long t = -1;
                         boolean rg = false;
@@ -274,7 +274,7 @@ public class Updater {
                 }
                 if (rangeCount > 0) {
                     if (firstRangeAt < 0) firstRangeAt = System.currentTimeMillis();
-                    if (rangeCount >= 2 || System.currentTimeMillis() - firstRangeAt >= 600L) break;
+                    if (rangeCount >= 3 || System.currentTimeMillis() - firstRangeAt >= 700L) break;
                 }
                 long wait = Math.min(deadline - System.currentTimeMillis(), 120L);
                 if (wait <= 0) break;
@@ -363,7 +363,7 @@ public class Updater {
 
     private static void ui(final Activity act, final Job job, final ProgressBar bar, final TextView tip, final boolean force) {
         long now = System.currentTimeMillis();
-        if (!force && now - job.lastUi < 200) return;
+        if (!force && now - job.lastUi < 150) return;
         job.lastUi = now;
         if (job.lastT > 0) {
             long dt = now - job.lastT;
@@ -485,14 +485,14 @@ public class Updater {
             RandomAccessFile raf = null;
             try {
                 long pos = job.segStart[idx] + job.segDone[idx];
-                c = open(src, pos, job.segEnd[idx], 10000, 20000);
+                c = open(src, pos, job.segEnd[idx], 6000, 10000);
                 int code = c.getResponseCode();
                 // 分片下载必须拿到 206，不能把 200 的整包内容从当前位置硬写
                 if (code != 206) throw new Exception("http " + code);
                 in = c.getInputStream();
                 raf = new RandomAccessFile(part, "rw");
                 raf.seek(pos);
-                byte[] buf = new byte[131072];
+                byte[] buf = new byte[262144];
                 while (job.segDone[idx] < len && !job.aborted.get()) {
                     int n = in.read(buf);
                     if (n <= 0) break;
@@ -517,7 +517,7 @@ public class Updater {
             if (tries > 30) break;
             if (System.currentTimeMillis() - lastProgress[idx] > 120000L) break;
             try {
-                Thread.sleep(Math.min(250L * tries, 2000L));
+                Thread.sleep(Math.min(150L * tries, 1000L));
             } catch (Exception e) {}
         }
     }
@@ -533,7 +533,7 @@ public class Updater {
             long len = c.getContentLength();
             in = c.getInputStream();
             fos = new FileOutputStream(part);
-            byte[] buf = new byte[131072];
+            byte[] buf = new byte[262144];
             int n;
             long g = 0;
             while ((n = in.read(buf)) > 0) {

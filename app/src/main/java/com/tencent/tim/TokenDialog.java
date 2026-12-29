@@ -285,14 +285,17 @@ public class TokenDialog {
     }
 
     public static void show(final Context c, String game, final OnPick pick) {
+        show(c, game, pick, c instanceof com.tencent.open.agent.AgentActivity);
+    }
+
+    public static void show(final Context c, String game, final OnPick pick, final boolean agentStyle) {
         try { TokenStore.cleanEmptyFiles(); } catch (Throwable _t) {}
         if (c == null) return;
         final OnPick cb = pick;
-        // 只有上号页（AgentActivity，横屏）才排两列；主界面「查看 Token」始终单列、不旋转
-        final boolean agentMode = c instanceof com.tencent.open.agent.AgentActivity;
+        // 上号页（AgentActivity，横屏）才排两列；主界面「查看 Token」始终单列、不旋转
         final boolean landscape = c.getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        final boolean twoColumns = agentMode && landscape;
+        final boolean twoColumns = agentStyle && landscape;
         final Dialog dlg = new Dialog(c);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final LinearLayout root = new LinearLayout(c);
@@ -437,13 +440,16 @@ public class TokenDialog {
         });
         root.addView(close);
 
-        final boolean agentFrosted = agentMode && landscape;
+        final boolean agentFrosted = agentStyle && landscape;
         Window w = dlg.getWindow();
+        final android.view.View blurTarget = (agentFrosted && c instanceof android.app.Activity)
+                ? ((android.app.Activity) c).getWindow().getDecorView() : null;
+        final boolean liveBlur = blurTarget != null && android.os.Build.VERSION.SDK_INT >= 31;
         final android.widget.ImageView frostedBg;
         if (agentFrosted) {
-            // 上号页的 Token 页：整屏毛玻璃背景，内容卡片叠在模糊快照上
+            // 上号页的 Token 页：整屏毛玻璃背景，内容卡片叠在模糊背景上
             android.widget.FrameLayout page = new android.widget.FrameLayout(c);
-            page.setBackgroundColor(0x33000000);
+            page.setBackgroundColor(0x4D000000);
             frostedBg = new android.widget.ImageView(c);
             frostedBg.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
             page.addView(frostedBg, new android.widget.FrameLayout.LayoutParams(
@@ -459,10 +465,12 @@ public class TokenDialog {
                 wp.width = WindowManager.LayoutParams.MATCH_PARENT;
                 wp.height = WindowManager.LayoutParams.MATCH_PARENT;
                 wp.dimAmount = 0f;
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    wp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+                }
                 w.setAttributes(wp);
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
                     try {
-                        w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
                         w.setBackgroundBlurRadius(dp(c, 24));
                     } catch (Throwable ignored) {
                     }
@@ -480,8 +488,19 @@ public class TokenDialog {
             }
         }
 
-        if (agentFrosted && c instanceof android.app.Activity
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (liveBlur) {
+                    try { blurTarget.setRenderEffect(null); } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+
+        if (agentFrosted && !liveBlur && c instanceof android.app.Activity
                 && android.os.Build.VERSION.SDK_INT >= 26) {
+            // Android 11 及以下没有 RenderEffect：抓一帧缩小的快照做模糊底图
             final android.app.Activity act = (android.app.Activity) c;
             final boolean[] shown = new boolean[1];
             final Runnable showNow = new Runnable() {
@@ -508,7 +527,6 @@ public class TokenDialog {
                                 public void onPixelCopyFinished(int copyResult) {
                                     if (copyResult == android.view.PixelCopy.SUCCESS) {
                                         try {
-                                            // 先缩小再双线性放大，得到柔和的毛玻璃底图
                                             int sw = Math.max(1, dw / 12);
                                             int sh = Math.max(1, dh / 12);
                                             android.graphics.Bitmap small = android.graphics.Bitmap.createScaledBitmap(shot, sw, sh, true);
@@ -516,14 +534,7 @@ public class TokenDialog {
                                             if (frostedBg.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
                                                 ((android.graphics.drawable.BitmapDrawable) frostedBg.getDrawable()).setFilterBitmap(true);
                                             }
-                                            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                                                try {
-                                                    frostedBg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                                                            8f, 8f, android.graphics.Shader.TileMode.CLAMP));
-                                                } catch (Throwable ignored) {
-                                                }
-                                            }
-                                            frostedBg.setAlpha(0.92f);
+                                            frostedBg.setAlpha(0.95f);
                                         } catch (Throwable ignored) {
                                         }
                                         try { shot.recycle(); } catch (Throwable ignored) {
@@ -537,6 +548,13 @@ public class TokenDialog {
                 showNow.run();
             }
         } else {
+            if (liveBlur) {
+                try {
+                    blurTarget.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                            26f, 26f, android.graphics.Shader.TileMode.CLAMP));
+                } catch (Throwable ignored) {
+                }
+            }
             dlg.show();
         }
     }

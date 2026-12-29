@@ -88,6 +88,7 @@ public class MainActivity extends BaseActivity {
     private static final String KEY_IMPORT_URI = "import_uri";
     private static final String KEY_FAKE_QR_LOGIN = "fake_normal_qr_login";
     private static final String KEY_FLOATING_SWITCH = "floating_switch_enabled";
+    private static final String KEY_MIRROR_APPID = "mirror_appid_enabled";
 
     private RadioGroup modeRadioGroup;
     private RadioButton radioCaptureMode;
@@ -99,6 +100,7 @@ public class MainActivity extends BaseActivity {
     private Button selectDirectoryButton;
     private Button fakeQrLoginButton;
     private Button floatingSwitchButton;
+    private Button mirrorAppidButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
     private TextView tvLog;
@@ -144,9 +146,6 @@ public class MainActivity extends BaseActivity {
         loadSelectedGame();
         loadStorageMethod();
 
-        addLog("[系统] WEI终端已启动");
-        addLog("[系统] Android 版本: " + Build.VERSION.SDK_INT);
-
         getWindow().getDecorView().postDelayed(new Runnable() { public void run() { checkAndRequestAllPermissions(); } }, 300);
 
         refreshGameList();
@@ -183,6 +182,13 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 从横屏的上号页返回时，确保主界面恢复竖屏
+        try {
+            if (getRequestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+        } catch (Throwable ignored) {
+        }
         // 在 AgentActivity 的悬浮窗里切换过模式后，回到主界面同步选中态
         try {
             String mode = getSharedPreferences(PREF_NAME, MODE_PRIVATE).getString("pd_key", "capture");
@@ -207,6 +213,12 @@ public class MainActivity extends BaseActivity {
     private void addLog(final String log) {
         runOnUiThread(() -> {
             String msg = LogScrubber.scrub(log);
+            // 主界面 TERMINAL 只保留业务日志：系统/权限/模式这几类噪音不上屏，
+            // 终端启动横幅也不再占用最近一行（可直接 return，不追加 tvLog / tvLogLast）。
+            if (msg.startsWith("[系统]") || msg.startsWith("[权限]") || msg.startsWith("[模式]")
+                    || msg.contains("WEI终端已启动")) {
+                return;
+            }
             String newLog = "› " + msg + "\n";
             if (tvLog != null) tvLog.append(newLog);
             // 流式渐显：新到的一行从轻微模糊过渡到清晰，避免整块文字硬跳
@@ -268,6 +280,11 @@ public class MainActivity extends BaseActivity {
             floatingSwitchButton.setOnClickListener(v -> toggleFloatingSwitch());
             updateFloatingSwitchButton();
         }
+        mirrorAppidButton = findViewById(R.id.btn_mirror_appid);
+        if (mirrorAppidButton != null) {
+            mirrorAppidButton.setOnClickListener(v -> toggleMirrorAppid());
+            updateMirrorAppidButton();
+        }
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
         showButton = findViewById(R.id.btn_show);
@@ -287,7 +304,11 @@ public class MainActivity extends BaseActivity {
         updateStorageStatus();
         android.widget.Button viewToken = findViewById(R.id.btn_view_token);
         if (viewToken != null) {
-            viewToken.setOnClickListener(v -> TokenDialog.show(this, "", null));
+            viewToken.setOnClickListener(v -> {
+                // 主界面的查看 Token 始终竖屏单列，不跟随上号页横屏
+                try { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); } catch (Throwable ignored) {}
+                TokenDialog.show(this, "", null, false);
+            });
         }
         android.widget.Button sb = findViewById(R.id.btn_settings);
         if (sb == null) return;
@@ -994,6 +1015,25 @@ public class MainActivity extends BaseActivity {
         addLog("[模式] 模式切换已" + (next ? "开启" : "关闭"));
     }
 
+    private boolean isMirrorAppidEnabled() {
+        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_MIRROR_APPID, true);
+    }
+
+    private void updateMirrorAppidButton() {
+        if (mirrorAppidButton == null) return;
+        mirrorAppidButton.setText(isMirrorAppidEnabled() ? "镜像AppID: 开启" : "镜像AppID: 关闭");
+    }
+
+    private void toggleMirrorAppid() {
+        boolean next = !isMirrorAppidEnabled();
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_MIRROR_APPID, next).apply();
+        updateMirrorAppidButton();
+        addLog("[镜像] 镜像AppID 已" + (next ? "开启" : "关闭"));
+        if (next) {
+            loadGameListFromRepo();
+        }
+    }
+
     /** 游戏列表镜像（GitHub 仓库内 release/games.txt）。旧 sslqq 云端地址已停用。 */
     private static final String[] GAME_LIST_MIRRORS = {
             "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/games.txt",
@@ -1002,10 +1042,12 @@ public class MainActivity extends BaseActivity {
     };
 
     private void refreshGameList() {
-        // 先用本地缓存 / 内置 AppID 列表撑住界面，再从 GitHub 仓库镜像后台刷新
+        // 先用本地缓存 / 内置 AppID 列表撑住界面；镜像 AppID 开启时才从 GitHub 仓库镜像后台刷新
         addLog("[本地] 加载本地 AppID 列表");
         loadGameList();
-        loadGameListFromRepo();
+        if (isMirrorAppidEnabled()) {
+            loadGameListFromRepo();
+        }
     }
 
     private void loadGameListFromRepo() {
@@ -1199,8 +1241,13 @@ public class MainActivity extends BaseActivity {
         String d = directUrl(directUrl);
         if (d.isEmpty()) return list;
         if (d.startsWith("https://github.com/")) {
+            // 多个加速线路一起参与分片下载，聚合带宽；jsDelivr 的 latest.apk 镜像
+            // 会经过大小校验，缓存未更新（大小不符）时自动跳过。
             list.add("https://gh-proxy.com/" + d);
             list.add("https://ghproxy.net/" + d);
+            list.add("https://gh-proxy.org/" + d);
+            list.add("https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/latest.apk");
+            list.add("https://fastly.jsdelivr.net/gh/wsw0803/shq@main/release/latest.apk");
             list.add("https://ghfast.top/" + d);
             list.add(d);
         } else {

@@ -18,6 +18,7 @@ public class SettingsActivity extends BaseActivity {
     private static final String BG_FILE = "bg_custom.img";
 
     private TextView tvDpi, tvGlass, tvBright, tvCorner;
+    private TextView tvTokenKey;
     private SeekBar seekDpi, seekGlass, seekBright, seekCorner;
 
     @Override
@@ -46,6 +47,13 @@ public class SettingsActivity extends BaseActivity {
         seekBright.setProgress(p.getInt(Ui.KEY_BRIGHT, 70));
         seekCorner.setProgress(p.getInt(Ui.KEY_CORNER, Ui.CORNER_DEFAULT) - 8);
         labels();
+
+        tvTokenKey = findViewById(R.id.tv_token_key_status);
+        Button tokenKeyBtn = findViewById(R.id.btn_token_key);
+        if (tokenKeyBtn != null) {
+            tokenKeyBtn.setOnClickListener(v -> showTokenKeyDialog());
+        }
+        updateTokenKeyState();
 
         Button pickBg = findViewById(R.id.btn_pick_bg);
         Button clearBg = findViewById(R.id.btn_clear_bg);
@@ -175,6 +183,50 @@ public class SettingsActivity extends BaseActivity {
             if (f.exists()) f.delete();
         } catch (Exception ignored) {
         }
+    }
+
+    private void updateTokenKeyState() {
+        if (tvTokenKey == null) return;
+        tvTokenKey.setText(TokenStore.isDefaultKey()
+                ? "当前: 默认密钥" : "当前: 已自定义密钥");
+    }
+
+    private void showTokenKeyDialog() {
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("输入新密钥（默认 123456）");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        input.setPadding(pad, pad, pad, pad);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("设置 Token 密钥")
+                .setMessage("修改后会立即用新密钥重新加密所有已保存的 token 和备份。请牢记新密钥，忘记后无法恢复。")
+                .setView(input)
+                .setPositiveButton("保存", (d, w) -> {
+                    final String newKey = input.getText().toString().trim();
+                    if (newKey.isEmpty()) {
+                        android.widget.Toast.makeText(this, "密钥不能为空", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new Thread(() -> {
+                        final boolean ok = TokenStore.setEncryptionKey(newKey);
+                        final String err = TokenStore.lastError;
+                        runOnUiThread(() -> {
+                            updateTokenKeyState();
+                            if (ok) {
+                                android.widget.Toast.makeText(SettingsActivity.this, "Token 密钥已更新", android.widget.Toast.LENGTH_LONG).show();
+                            } else {
+                                android.widget.Toast.makeText(SettingsActivity.this,
+                                        "设置失败: " + (err == null || err.isEmpty() ? "未知错误" : err),
+                                        android.widget.Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }).start();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void labels() {

@@ -3,10 +3,8 @@ package com.tencent.tim;
 import android.os.Environment;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Scanner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,9 +13,399 @@ public class TokenStore {
     public static final String ROOT_NAME = "WEI";
     public static final String DATA_NAME = "";
     public static final String FILE_NAME = "数据.txt";
+    /** 默认加密密钥：用户未自定义时使用。 */
+    public static final String DEFAULT_KEY = "123456";
+    /** 保存当前加密密钥的 SharedPreferences 名称。 */
+    public static final String PREFS_NAME = "myPrefs";
+    /** 保存当前加密密钥的 key。 */
+    public static final String KEY_TOKEN_ENC = "token_enc_key";
+    /** 密钥轮换进行中的新密钥（中继密钥）：文件替换过程中读取可回退到它，避免进程被杀造成文件不可读。 */
+    public static final String KEY_TOKEN_ENC_NEXT = "token_enc_key_next";
     public static String lastError = "";
     public static android.content.Context appContext = null;
-    public static void init(android.content.Context c) { if (c != null) appContext = c.getApplicationContext(); }
+    private static final Object CRYPTO_LOCK = new Object();
+    private static final java.nio.charset.Charset UTF8 = java.nio.charset.Charset.forName("UTF-8");
+
+    /**
+     * 初始化：记录上下文，清理临时文件，收尾未完成的密钥轮换，并把遗留的明文 token 文件迁移成密文。
+     * 迁移失败不会丢数据（原文件保留，错误记入 lastError）。
+     */
+    public static void init(android.content.Context c) {
+        if (c != null) appContext = c.getApplicationContext();
+        synchronized (CRYPTO_LOCK) {
+            cleanupTempFiles();
+            finishRotation();
+            migrateLegacyFiles();
+        }
+    }
+
+    private static String nextKey() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return "";
+        try {
+            String k = sp.getString(KEY_TOKEN_ENC_NEXT, "");
+            return k == null ? "" : k;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 尽量用当前密钥解密，失败再试轮换中的中继密钥；都不行返回 null。 */
+    private static String decryptAny(String raw) {
+        String cur = getEncryptionKey();
+        String plain = TokenCrypto.decrypt(raw, cur);
+        if (plain != null) return plain;
+        String next = nextKey();
+        if (!next.isEmpty() && !next.equals(cur)) return TokenCrypto.decrypt(raw, next);
+        return null;
+    }
+
+    /**
+     * 收尾上一次被中断的密钥轮换：把所有能解开的文件统一重新加密成中继密钥，
+     * 全部成功才把中继密钥提升为当前密钥并清掉中继记录；否则保留中继密钥供读取回退。
+     */
+    private static void finishRotation() {
+        String cur = getEncryptionKey();
+        String next = nextKey();
+        if (next.isEmpty() || next.equals(cur)) {
+            if (!next.isEmpty()) clearNextKey();
+            return;
+        }
+        java.util.List<File> files = new java.util.ArrayList<File>();
+        collectTokenFiles(files);
+        boolean allOk = true;
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            try {
+                String raw = readRaw(f);
+                if (raw == null) { allOk = false; continue; }
+                if (raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
+                if (TokenCrypto.decrypt(raw, next) != null) continue;
+                if (TokenCrypto.decrypt(raw, cur) != null) continue;
+                allOk = false;
+            } catch (Throwable t) {
+                allOk = false;
+            }
+        }
+        if (allOk) {
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                try {
+                    String raw = readRaw(f);
+                    if (raw == null || raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
+                    if (TokenCrypto.decrypt(raw, next) != null) continue;
+                    String plain = TokenCrypto.decrypt(raw, cur);
+                    if (plain == null) { allOk = false; continue; }
+                    if (!rewriteAtomic(f, TokenCrypto.encrypt(plain, next))) allOk = false;
+                } catch (Throwable t) {
+                    allOk = false;
+                }
+            }
+        }
+        if (allOk) {
+            android.content.SharedPreferences sp = prefs();
+            if (sp != null) {
+                try {
+                    boolean saved = sp.edit().putString(KEY_TOKEN_ENC, next).remove(KEY_TOKEN_ENC_NEXT).commit();
+                    if (!saved) {
+                        lastError = "上次密钥轮换已重加密文件，但保存新密钥失败";
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } else {
+            lastError = "上次密钥轮换未完成，已保留中继密钥以便继续读取: " + lastError;
+        }
+    }
+
+    /** 清理上次写入/轮换中断留下的临时文件；若 .tmp 对应的正式文件已不存在，则用 .tmp 恢复它。 */
+    private static void cleanupTempFiles() {
+        try {
+            File[] fs = rootDir().listFiles();
+            if (fs == null) return;
+            for (int i = 0; i < fs.length; i++) {
+                File f = fs[i];
+                if (!f.isFile()) continue;
+                String fn = f.getName();
+                if (fn == null) continue;
+                if (fn.endsWith(".reenc") || fn.endsWith(".mig")) {
+                    try { f.delete(); } catch (Throwable ignored) {}
+                    continue;
+                }
+                if (fn.endsWith(".tmp")) {
+                    File target = new File(f.getParentFile(), fn.substring(0, fn.length() - 4));
+                    if (!target.exists()) {
+                        try { f.renameTo(target); } catch (Throwable ignored) {}
+                    } else {
+                        try { f.delete(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    // ===== Token 加密密钥（应用内自定义）=====
+
+    private static android.content.SharedPreferences prefs() {
+        if (appContext == null) return null;
+        try {
+            return appContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 当前生效的加密密钥；未设置或读不到时返回默认密钥 123456。 */
+    public static String getEncryptionKey() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return DEFAULT_KEY;
+        try {
+            String k = sp.getString(KEY_TOKEN_ENC, DEFAULT_KEY);
+            if (k == null || k.trim().isEmpty()) return DEFAULT_KEY;
+            return k;
+        } catch (Throwable t) {
+            return DEFAULT_KEY;
+        }
+    }
+
+    /** 当前是否仍在使用默认密钥。 */
+    public static boolean isDefaultKey() {
+        return DEFAULT_KEY.equals(getEncryptionKey());
+    }
+
+    /**
+     * 设置新的加密密钥：把 rootDir 下所有 .txt / .txt.bak 与 Download/WEI/数据.txt
+     * 全部重新加密成新密钥的密文，全部成功后才保存新密钥。
+     *
+     * 先完整读一遍并解密全部文件；任何一个无法解密（密钥不匹配）直接中止，
+     * 不修改任何文件、不保存新密钥。写入阶段先全部写成临时文件，再逐个原子替换，
+     * 中途失败会把已替换的文件回滚为原内容。
+     *
+     * @return 是否成功（失败原因见 {@link #lastError}）
+     */
+    public static boolean setEncryptionKey(String newKey) {
+        if (newKey == null || newKey.trim().isEmpty()) {
+            lastError = "新密钥不能为空";
+            return false;
+        }
+        final String key = newKey.trim();
+        synchronized (CRYPTO_LOCK) {
+            lastError = "";
+            final String oldKey = getEncryptionKey();
+            if (key.equals(oldKey)) {
+                // 没有变化，无需重新加密
+                return true;
+            }
+            java.util.List<File> files = new java.util.ArrayList<File>();
+            collectTokenFiles(files);
+
+            // 第一阶段：全部读取并解码（失败即中止，不写任何文件）
+            java.util.List<byte[]> oldBytes = new java.util.ArrayList<byte[]>();
+            java.util.List<String> newContents = new java.util.ArrayList<String>();
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                String raw;
+                try {
+                    raw = readRaw(f);
+                } catch (Exception e) {
+                    lastError = "读取失败，已中止: " + f.getName() + " (" + e.getMessage() + ")";
+                    return false;
+                }
+                if (raw == null) {
+                    if (lastError.isEmpty()) lastError = "读取失败，已中止: " + f.getName();
+                    return false;
+                }
+                String plain;
+                if (raw.isEmpty()) {
+                    plain = "";
+                } else if (TokenCrypto.isEncrypted(raw)) {
+                    plain = TokenCrypto.decrypt(raw, oldKey);
+                    if (plain == null) {
+                        // 若上一次轮换被中断，文件可能已是中继密钥的密文，回退试一次
+                        String next = nextKey();
+                        if (!next.isEmpty() && !next.equals(oldKey)) plain = TokenCrypto.decrypt(raw, next);
+                    }
+                    if (plain == null) {
+                        lastError = "无法用当前密钥解密，已中止（未修改任何文件）: " + f.getName();
+                        return false;
+                    }
+                } else {
+                    // 遗留明文文件：直接按明文内容用新密钥加密（不会丢数据）
+                    plain = raw;
+                }
+                String enc;
+                try {
+                    enc = TokenCrypto.encrypt(plain, key);
+                } catch (Exception e) {
+                    lastError = "加密失败，已中止: " + f.getName() + " (" + e.getMessage() + ")";
+                    return false;
+                }
+                oldBytes.add(raw.getBytes(UTF8));
+                newContents.add(enc);
+            }
+
+            // 第二阶段：全部写成临时文件
+            java.util.List<File> tmps = new java.util.ArrayList<File>();
+            for (int i = 0; i < files.size(); i++) {
+                File tmp = new File(files.get(i).getAbsolutePath() + ".reenc");
+                boolean ok = false;
+                try {
+                    writeText(tmp, newContents.get(i));
+                    ok = true;
+                } catch (Exception e) {
+                    lastError = "写入临时文件失败，已中止: " + files.get(i).getName() + " (" + e.getMessage() + ")";
+                }
+                if (!ok) {
+                    for (int k = 0; k < tmps.size(); k++) {
+                        try { tmps.get(k).delete(); } catch (Throwable ignored) {}
+                    }
+                    return false;
+                }
+                tmps.add(tmp);
+            }
+
+            // 轮换前先登记中继密钥（新密钥）：万一进程在替换途中被杀，读取时可回退到它，文件不会变成不可读
+            android.content.SharedPreferences sp = prefs();
+            if (sp == null) {
+                deleteQuietly(tmps);
+                lastError = "无法保存密钥状态（上下文未初始化）";
+                return false;
+            }
+            boolean nextSaved;
+            try {
+                nextSaved = sp.edit().putString(KEY_TOKEN_ENC_NEXT, key).commit();
+            } catch (Throwable t) {
+                nextSaved = false;
+            }
+            if (!nextSaved) {
+                deleteQuietly(tmps);
+                lastError = "无法登记中继密钥，已中止";
+                return false;
+            }
+
+            // 第三阶段：逐个原子替换；失败则回滚已替换的文件
+            int replaced = 0;
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                File tmp = tmps.get(i);
+                boolean ok = false;
+                try {
+                    if (tmp.renameTo(f)) ok = true;
+                } catch (Throwable ignored) {}
+                if (!ok) {
+                    lastError = "替换失败: " + f.getName();
+                    for (int k = i; k < tmps.size(); k++) {
+                        try { tmps.get(k).delete(); } catch (Throwable ignored) {}
+                    }
+                    boolean rolledBack = rollback(files, oldBytes, replaced);
+                    if (rolledBack) clearNextKey();
+                    return false;
+                }
+                replaced++;
+            }
+
+            // 全部替换成功后才保存新密钥
+            boolean saved;
+            try {
+                saved = sp.edit().putString(KEY_TOKEN_ENC, key).commit();
+            } catch (Throwable t) {
+                saved = false;
+            }
+            if (!saved) {
+                lastError = "保存新密钥失败，已回滚文件";
+                boolean rolledBack = rollback(files, oldBytes, files.size());
+                if (rolledBack) clearNextKey();
+                return false;
+            }
+            // 文件、备份都是新密钥的密文，收尾清掉中继记录
+            try { sp.edit().remove(KEY_TOKEN_ENC_NEXT).commit(); } catch (Throwable ignored) {}
+            return true;
+        }
+    }
+
+    /** 把前 count 个文件恢复为旧字节；全部成功返回 true。 */
+    private static boolean rollback(java.util.List<File> files, java.util.List<byte[]> oldBytes, int count) {
+        boolean ok = true;
+        for (int i = 0; i < count && i < files.size(); i++) {
+            try {
+                writeText(files.get(i), new String(oldBytes.get(i), UTF8));
+            } catch (Throwable t) {
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    private static void deleteQuietly(java.util.List<File> files) {
+        for (int i = 0; i < files.size(); i++) {
+            try { files.get(i).delete(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void clearNextKey() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return;
+        try { sp.edit().remove(KEY_TOKEN_ENC_NEXT).commit(); } catch (Throwable ignored) {}
+    }
+
+    /** 收集所有 token 文件：rootDir 下 .txt 与 .txt.bak，以及 Download/WEI/数据.txt。 */
+    private static void collectTokenFiles(java.util.List<File> out) {
+        try {
+            File[] fs = rootDir().listFiles();
+            if (fs != null) {
+                java.util.Arrays.sort(fs, new java.util.Comparator<File>() {
+                    public int compare(File a, File b) {
+                        return a.getName().compareTo(b.getName());
+                    }
+                });
+                for (int i = 0; i < fs.length; i++) {
+                    File f = fs[i];
+                    if (!f.isFile()) continue;
+                    String fn = f.getName();
+                    if (fn == null) continue;
+                    String low = fn.toLowerCase();
+                    if (low.endsWith(".txt") || low.endsWith(".txt.bak")) out.add(f);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            File exp = new File(new File(downloadDir(), ROOT_NAME), FILE_NAME);
+            if (exp.isFile() && !out.contains(exp)) out.add(exp);
+        } catch (Throwable ignored) {}
+    }
+
+    /** 把仍为明文的旧 token 文件迁移为当前密钥的密文（只处理能成功读写的文件，失败保留原文件）。 */
+    private static void migrateLegacyFiles() {
+        synchronized (CRYPTO_LOCK) {
+            java.util.List<File> files = new java.util.ArrayList<File>();
+            collectTokenFiles(files);
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                try {
+                    String raw = readRaw(f);
+                    if (raw == null || raw.isEmpty() || TokenCrypto.isEncrypted(raw)) continue;
+                    encryptLegacyInPlace(f, raw);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** 调用方保证只读不覆盖：迁移只在本文件内容仍与读取时相同时才替换。 */
+    private static void encryptLegacyInPlace(File f, String raw) {
+        try {
+            String enc = TokenCrypto.encrypt(raw, getEncryptionKey());
+            synchronized (CRYPTO_LOCK) {
+                // 再次确认文件未被其他线程改写，避免用旧内容覆盖新内容
+                String now = readRaw(f);
+                if (now == null || !now.equals(raw)) return;
+                if (!rewriteAtomic(f, enc)) {
+                    lastError = "明文迁移失败，已保留原文件: " + f.getName();
+                }
+            }
+        } catch (Throwable t) {
+            lastError = "明文迁移失败，已保留原文件: " + f.getName() + " (" + t.getMessage() + ")";
+        }
+    }
 
     public static File rootDir() {
         File dir = new File(appContext.getFilesDir(), ROOT_NAME);
@@ -539,14 +927,14 @@ private static boolean isExplicitToken(String p) {
         List<Entry> list = new ArrayList<>();
         File f = gameFile(game);
         if (!f.exists()) return list;
-        try {
-            Scanner sc = new Scanner(f, "UTF-8");
-            while (sc.hasNextLine()) {
-                String _rawLine = sc.nextLine(); Entry e = parseLine(_rawLine, game); if (e != null) e.line = _rawLine;
-                if (e != null && !e.accessToken.isEmpty()) list.add(e);
-            }
-            sc.close();
-        } catch (Exception ignored) {}
+        java.util.List<String> lines = readLines(f);
+        if (lines == null) return list; // 密钥不匹配/读取失败：文件保持原样，lastError 已设置
+        for (int i = 0; i < lines.size(); i++) {
+            String _rawLine = lines.get(i);
+            Entry e = parseLine(_rawLine, game);
+            if (e != null) e.line = _rawLine;
+            if (e != null && !e.accessToken.isEmpty()) list.add(e);
+        }
         return list;
     }
 
@@ -595,13 +983,12 @@ private static boolean isExplicitToken(String p) {
             for (File f : fs) {
                 String fn = f.getName();
                 if (fn == null || !fn.toLowerCase().endsWith(".txt")) continue;
-                Scanner sc = new Scanner(f, "UTF-8");
+                java.util.List<String> lines = readLines(f);
+                if (lines == null) continue;
                 boolean hit = false;
-                while (sc.hasNextLine()) {
-                    String ln = sc.nextLine();
-                    if (ln.indexOf(appid) >= 0) { hit = true; break; }
+                for (int i = 0; i < lines.size(); i++) {
+                    if (lines.get(i).indexOf(appid) >= 0) { hit = true; break; }
                 }
-                sc.close();
                 if (hit) return fn.substring(0, fn.length() - 4);
             }
         } catch (Throwable ignored) {}
@@ -686,25 +1073,8 @@ private static boolean isExplicitToken(String p) {
         }
     }
 
-    public static boolean rootAppend(File f, String line) {
-        try {
-            String txt = line.endsWith("\n") ? line : line + "\n";
-            String payload = android.util.Base64.encodeToString(txt.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-            String dir = f.getParentFile().getAbsolutePath();
-            String path = f.getAbsolutePath();
-            String cmd = "mkdir -p '" + dir + "'; echo " + payload + " | base64 -d >> '" + path + "'; chmod 666 '" + path + "'";
-            Process p = Runtime.getRuntime().exec("su");
-            java.io.DataOutputStream os = new java.io.DataOutputStream(p.getOutputStream());
-            os.writeBytes(cmd + "\n");
-            os.writeBytes("exit\n");
-            os.flush();
-            os.close();
-            int code = p.waitFor();
-            if (code != 0) lastError = "root 退出码 " + code; return code == 0;
-        } catch (Exception e) {
-            return RootUtil.append(f, line);
-        }
-    }
+    // root 提权追加写入口已移除：token 文件必须整体加密后走 writeLinesAtomic 写入，
+    // 不能再以明文追加的方式写入（见 docs 说明 / 需求）。
 
     public static List<Entry> loadAll() {
         List<Entry> all = new ArrayList<>();
@@ -722,14 +1092,12 @@ private static boolean isExplicitToken(String p) {
         if (token.isEmpty()) { Entry _pe = parseLine(line, ""); if (_pe != null) token = _pe.accessToken; }
         java.util.List<String> out = new java.util.ArrayList<String>();
         if (f.exists()) {
-            try {
-                Scanner sc = new Scanner(f, "UTF-8");
-                while (sc.hasNextLine()) out.add(sc.nextLine());
-                sc.close();
-            } catch (Exception e) {
-                lastError = "读取旧记录失败，已中止写入以免覆盖: " + e;
+            java.util.List<String> old = readLines(f);
+            if (old == null) {
+                lastError = "读取旧记录失败，已中止写入以免覆盖: " + lastError;
                 return -1;
             }
+            out.addAll(old);
         }
         for (int i = 0; i < out.size(); i++) {
             String ln = out.get(i);
@@ -778,17 +1146,15 @@ private static boolean isExplicitToken(String p) {
                     String fn = f.getName();
                     if (fn == null || !fn.toLowerCase().endsWith(".txt")) continue;
                     boolean hasTok = false;
-                    try {
-                        Scanner sc = new Scanner(f, "UTF-8");
-                        while (sc.hasNextLine()) {
-                            String ln = sc.nextLine();
-                            if (ln == null || ln.trim().length() == 0) continue;
-                            Entry pe = parseLine(ln, "");
-                            String tk = (pe == null) ? "" : pe.accessToken;
-                            if (isValidTokenStr(tk)) { hasTok = true; break; }
-                        }
-                        sc.close();
-                    } catch (Throwable t2) {}
+                    java.util.List<String> lines = readLines(f);
+                    if (lines == null) continue; // 密钥不匹配：不能判定为空，更不能删除
+                    for (int k = 0; k < lines.size(); k++) {
+                        String ln = lines.get(k);
+                        if (ln == null || ln.trim().length() == 0) continue;
+                        Entry pe = parseLine(ln, "");
+                        String tk = (pe == null) ? "" : pe.accessToken;
+                        if (isValidTokenStr(tk)) { hasTok = true; break; }
+                    }
                     if (!hasTok) {
                         try { if (f.delete()) n++; } catch (Throwable t3) {}
                         try { new File(f.getAbsolutePath() + ".bak").delete(); } catch (Throwable t4) {}
@@ -844,17 +1210,15 @@ private static boolean isExplicitToken(String p) {
         File f = gameFile(game);
         if (!f.exists()) return false;
         java.util.List<String> keep = new java.util.ArrayList<String>();
-        try {
-            Scanner sc = new Scanner(f, "UTF-8");
-            while (sc.hasNextLine()) {
-                String ln = sc.nextLine();
-                if (lineHasToken(ln, token)) continue;
-                keep.add(ln);
-            }
-            sc.close();
-        } catch (Exception e) {
-            lastError = "read fail: " + e.getMessage();
+        java.util.List<String> old = readLines(f);
+        if (old == null) {
+            lastError = "read fail: " + lastError;
             return false;
+        }
+        for (int i = 0; i < old.size(); i++) {
+            String ln = old.get(i);
+            if (lineHasToken(ln, token)) continue;
+            keep.add(ln);
         }
         if (!writeLinesAtomic(f, keep)) { lastError = "delete fail"; return false; }
         return true;
@@ -866,17 +1230,15 @@ private static boolean isExplicitToken(String p) {
         if (!f.exists()) return false;
         java.util.List<String> keep = new java.util.ArrayList<String>();
         boolean removed = false;
-        try {
-            Scanner sc = new Scanner(f, "UTF-8");
-            while (sc.hasNextLine()) {
-                String ln = sc.nextLine();
-                if (!removed && ln.equals(line)) { removed = true; continue; }
-                keep.add(ln);
-            }
-            sc.close();
-        } catch (Exception e) {
-            lastError = "read fail: " + e.getMessage();
+        java.util.List<String> old = readLines(f);
+        if (old == null) {
+            lastError = "read fail: " + lastError;
             return false;
+        }
+        for (int i = 0; i < old.size(); i++) {
+            String ln = old.get(i);
+            if (!removed && ln.equals(line)) { removed = true; continue; }
+            keep.add(ln);
         }
         if (!removed) return false;
         if (!writeLinesAtomic(f, keep)) { lastError = "delete fail"; return false; }
@@ -897,7 +1259,31 @@ private static boolean isExplicitToken(String p) {
         return list;
     }
 
-    public static boolean updateNote(String game, String token, String note) { File f = gameFile(game); if (!f.exists()) return false; java.util.List<String> lines = new java.util.ArrayList<String>(); boolean found = false; try { Scanner sc = new Scanner(f, java.nio.charset.StandardCharsets.UTF_8.name()); while (sc.hasNextLine()) { String line = sc.nextLine(); if (!found && lineHasToken(line, token)) { String nt = note == null ? new String() : note.trim(); Entry _pe = parseLine(line, ""); lines.add(joinLine(nt, _pe.time, appidCol(_pe.appid, _pe.game, _pe.raw), _pe.raw.replace("|", "%7C"), _pe.mode)); found = true; } else { lines.add(line); } } sc.close(); } catch (Exception ex) { lastError = String.valueOf(ex); return false; } if (!found) return false; if (!writeLinesAtomic(f, lines)) return false; return true; } public static void copy(String label, String text, android.content.Context c) {
+    public static boolean updateNote(String game, String token, String note) {
+        File f = gameFile(game);
+        if (!f.exists()) return false;
+        java.util.List<String> lines = new java.util.ArrayList<String>();
+        boolean found = false;
+        java.util.List<String> old = readLines(f);
+        if (old == null) { lastError = "read fail: " + lastError; return false; }
+        for (int i = 0; i < old.size(); i++) {
+            String line = old.get(i);
+            if (!found && lineHasToken(line, token)) {
+                String nt = note == null ? "" : note.trim();
+                Entry _pe = parseLine(line, "");
+                if (_pe == null) { lines.add(line); continue; }
+                lines.add(joinLine(nt, _pe.time, appidCol(_pe.appid, _pe.game, _pe.raw), _pe.raw.replace("|", "%7C"), _pe.mode));
+                found = true;
+            } else {
+                lines.add(line);
+            }
+        }
+        if (!found) return false;
+        if (!writeLinesAtomic(f, lines)) return false;
+        return true;
+    }
+
+    public static void copy(String label, String text, android.content.Context c) {
         if (c == null) return;
         try {
             android.content.ClipboardManager cm =
@@ -909,30 +1295,41 @@ private static boolean isExplicitToken(String p) {
     }
     public static int exportAll() {
         int n = 0;
-        File dst = new File(downloadDir(), ROOT_NAME);
-        try { if (!dst.exists()) dst.mkdirs(); } catch (Throwable ignored) {}
+        File dstDir = new File(downloadDir(), ROOT_NAME);
+        try { if (!dstDir.exists()) dstDir.mkdirs(); } catch (Throwable ignored) {}
+        File outFile = new File(dstDir, FILE_NAME);
         java.util.Set<String> seen = new java.util.HashSet<String>();
+        StringBuilder sb = new StringBuilder();
         try {
-            java.io.FileWriter w = new java.io.FileWriter(new File(dst, FILE_NAME), false);
             for (String g : allGames()) {
                 File f = gameFile(g);
                 if (!f.exists()) continue;
-                Scanner sc = new Scanner(f, "UTF-8");
-                while (sc.hasNextLine()) {
-                    String ln = sc.nextLine().trim();
+                java.util.List<String> lines = readLines(f);
+                if (lines == null) {
+                    lastError = "密钥不匹配，无法导出: " + f.getName();
+                    return 0;
+                }
+                for (int i = 0; i < lines.size(); i++) {
+                    String ln = lines.get(i).trim();
                     if (ln.isEmpty()) continue;
                     Entry e = parseLine(ln, g);
                     if (e == null || e.accessToken.isEmpty()) continue;
                     if (!seen.add(e.accessToken)) continue;
-                    String rawSafe = e.raw.replace("|", "%7C"); w.append(joinLine(cleanNote(e.note), e.time, appidCol(e.appid, e.game, e.raw), rawSafe, e.mode));
-                    
-                    w.append((char)10);
+                    String rawSafe = e.raw.replace("|", "%7C");
+                    sb.append(joinLine(cleanNote(e.note), e.time, appidCol(e.appid, e.game, e.raw), rawSafe, e.mode));
+                    sb.append((char) 10);
                     n++;
                 }
-                sc.close();
             }
-            w.flush();
-            w.close();
+            // 导出的汇总文件同样加密保存，其他应用无法直接读取明文
+            String enc = TokenCrypto.encrypt(sb.toString(), getEncryptionKey());
+            File tmp = new File(outFile.getAbsolutePath() + ".tmp");
+            writeText(tmp, enc);
+            if (!tmp.renameTo(outFile)) {
+                tmp.delete();
+                lastError = "导出写入失败: rename";
+                return 0;
+            }
         } catch (Exception ex) { lastError = String.valueOf(ex); return 0; }
         return n;
     }
@@ -950,7 +1347,14 @@ private static boolean isExplicitToken(String p) {
         try {
             is = ctx.getContentResolver().openInputStream(uri);
             if (is == null) { lastError = "无法读取文件"; return res; }
-            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, "UTF-8"));
+            String content = readStream(is);
+            // 兼容加密文件与旧的明文文件
+            if (TokenCrypto.isEncrypted(content)) {
+                String plain = TokenCrypto.decrypt(content, getEncryptionKey());
+                if (plain == null) { lastError = "文件已加密，但当前密钥无法解密"; return res; }
+                content = plain;
+            }
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.StringReader(content));
             String line;
             java.util.Set<String> seen = new java.util.HashSet<String>();
             java.util.List<String> unknown = new java.util.ArrayList<String>();
@@ -994,18 +1398,20 @@ private static boolean isExplicitToken(String p) {
             java.util.Set<String> existing = new java.util.HashSet<String>();
             java.util.List<String> out = new java.util.ArrayList<String>();
             if (dst.exists()) {
-                Scanner sc = new Scanner(dst, "UTF-8");
-                while (sc.hasNextLine()) {
-                    String ln = sc.nextLine();
+                java.util.List<String> dl = readLines(dst);
+                if (dl == null) { lastError = "导入失败: 当前密钥无法解密 " + dst.getName(); return 0; }
+                for (int i = 0; i < dl.size(); i++) {
+                    String ln = dl.get(i);
                     out.add(ln);
                     String t = tokenOf(ln);
                     if (!t.isEmpty()) existing.add(t);
                 }
-                sc.close();
             }
-            Scanner sc2 = new Scanner(src, "UTF-8");
-            while (sc2.hasNextLine()) {
-                String ln = sc2.nextLine();
+            // src 可以是加密文件也可以是遗留明文文件，readLines 两种都能读
+            java.util.List<String> sl = readLines(src);
+            if (sl == null) { lastError = "导入失败: 无法读取 " + src.getName(); return 0; }
+            for (int i = 0; i < sl.size(); i++) {
+                String ln = sl.get(i);
                 if (ln.trim().isEmpty()) continue;
                 String t = tokenOf(ln);
                 if (!t.isEmpty() && existing.contains(t)) continue;
@@ -1013,21 +1419,10 @@ private static boolean isExplicitToken(String p) {
                 if (!t.isEmpty()) existing.add(t);
                 added++;
             }
-            sc2.close();
-            java.io.File tmp = new java.io.File(dst.getAbsolutePath() + ".tmp");
-            java.io.FileWriter w = new java.io.FileWriter(tmp, false);
-            for (int i = 0; i < out.size(); i++) { w.append(out.get(i)); w.append((char)10); }
-            w.flush(); w.close();
-            if (out.size() > 0 && tmp.length() == 0) { tmp.delete(); throw new java.io.IOException("tmp empty"); }
-            java.io.File bak = new java.io.File(dst.getAbsolutePath() + ".bak");
-            if (dst.exists()) {
-                if (bak.exists()) bak.delete();
-                if (!dst.renameTo(bak)) { tmp.delete(); throw new java.io.IOException("backup failed"); }
-            }
-            if (!tmp.renameTo(dst)) {
-                if (bak.exists()) bak.renameTo(dst);
-                tmp.delete();
-                throw new java.io.IOException("replace failed");
+            // 整体加密写入（writeLinesAtomic 会先保证旧 .bak 也是密文）
+            if (!writeLinesAtomic(dst, out)) {
+                lastError = "导入失败: " + (lastError.isEmpty() ? "写入失败" : lastError);
+                added = 0;
             }
         } catch (Exception e) {
             lastError = "导入失败: " + e.getMessage();
@@ -1036,31 +1431,170 @@ private static boolean isExplicitToken(String p) {
         return added;
     }
 
+    /**
+     * 文件复制（加密语义）：把 src（明文或密文）读取解密后再整体加密写入 dst。
+     * 原实现是明文追加，已移除，不再提供明文写入口。
+     */
     private static void copyFile(File src, File dst) throws Exception {
-        java.io.FileInputStream in = new java.io.FileInputStream(src);
-        java.io.FileOutputStream out = new java.io.FileOutputStream(dst, true);
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        in.close();
-        out.close();
+        java.util.List<String> srcLines = readLines(src);
+        if (srcLines == null) throw new java.io.IOException("无法读取源文件: " + src.getName());
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (dst.exists()) {
+            java.util.List<String> dstLines = readLines(dst);
+            if (dstLines == null) throw new java.io.IOException("无法读取目标文件: " + dst.getName());
+            out.addAll(dstLines);
+        }
+        out.addAll(srcLines);
+        if (!writeLinesAtomic(dst, out)) {
+            throw new java.io.IOException(lastError.isEmpty() ? "写入失败" : lastError);
+        }
     }
 
+    // ===== 加解密读写助手（所有 token 文件读写都必须经过这里）=====
+
+    /** 读文件原始文本；文件不存在或为空返回 ""，发生 IO 异常返回 null。 */
+    private static String readRaw(File f) {
+        if (f == null || !f.exists()) return "";
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream(f);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return new String(bo.toByteArray(), UTF8);
+        } catch (Exception e) {
+            lastError = "读取失败: " + e;
+            return null;
+        } finally {
+            try { if (in != null) in.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 读取整个输入流为文本。 */
+    private static String readStream(java.io.InputStream is) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+        return new String(bo.toByteArray(), UTF8);
+    }
+
+    /** 把文本写入指定文件并尽量刷盘；失败抛 IOException。 */
+    private static void writeText(File f, String text) throws java.io.IOException {
+        java.io.FileOutputStream out = new java.io.FileOutputStream(f, false);
+        try {
+            out.write(text.getBytes(UTF8));
+            out.flush();
+            try { out.getFD().sync(); } catch (java.io.IOException ignored) {}
+        } finally {
+            try { out.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 原子地整体替换文件内容（写临时文件后 rename）。失败时保留原文件。 */
+    private static boolean rewriteAtomic(File f, String text) {
+        java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".mig");
+        try {
+            writeText(tmp, text);
+            if (text.length() > 0 && tmp.length() == 0) { tmp.delete(); return false; }
+            if (!tmp.renameTo(f)) { tmp.delete(); return false; }
+            return true;
+        } catch (Throwable t) {
+            lastError = "写入失败: " + t;
+            tmp.delete();
+            return false;
+        }
+    }
+
+    /**
+     * 读取解密后的明文；null 表示读取/解密失败（调用方不得覆盖原文件）。
+     * 遇到旧的明文文件会顺手迁移成当前密钥的密文（失败只记 lastError，保留原文件、不丢数据）。
+     */
+    private static String readPlain(File f) {
+        String raw = readRaw(f);
+        if (raw == null) return null;
+        if (raw.length() == 0) return "";
+        if (TokenCrypto.isEncrypted(raw)) {
+            String plain = decryptAny(raw);
+            if (plain == null) {
+                lastError = "密钥不匹配，无法解密: " + f.getName();
+                return null;
+            }
+            return plain;
+        }
+        encryptLegacyInPlace(f, raw);
+        return raw;
+    }
+
+    /** 读取解密后的行列表；null 表示读取/解密失败（调用方必须放弃写回）。 */
+    private static java.util.List<String> readLines(File f) {
+        String plain = readPlain(f);
+        if (plain == null) return null;
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        int start = 0;
+        for (int i = 0; i < plain.length(); i++) {
+            if (plain.charAt(i) == '\n') {
+                String ln = plain.substring(start, i);
+                if (ln.endsWith("\r")) ln = ln.substring(0, ln.length() - 1);
+                out.add(ln);
+                start = i + 1;
+            }
+        }
+        if (start < plain.length()) {
+            String ln = plain.substring(start);
+            if (ln.endsWith("\r")) ln = ln.substring(0, ln.length() - 1);
+            out.add(ln);
+        }
+        return out;
+    }
+
+    /**
+     * 原子写入 token 文件：整个文件内容先用当前密钥加密再落盘（.tmp 也是密文）。
+     *
+     * 旧文件在 rename 为 .bak 前保证已是密文：原本就是密文则直接挪作 .bak；
+     * 若是遗留明文，则先把旧内容加密后写入 .bak，再替换。任何一步失败都保留/恢复原文件。
+     */
     private static boolean writeLinesAtomic(File f, java.util.List<String> lines) {
         try {
+            StringBuilder sb = new StringBuilder();
+            if (lines != null) {
+                for (int i = 0; i < lines.size(); i++) {
+                    String ln = lines.get(i);
+                    if (ln == null) ln = "";
+                    sb.append(ln).append((char) 10);
+                }
+            }
+            String plain = sb.toString();
+            String enc = TokenCrypto.encrypt(plain, getEncryptionKey());
             File tmp = new File(f.getAbsolutePath() + ".tmp");
-            FileWriter w = new FileWriter(tmp, false);
-            for (int i = 0; i < lines.size(); i++) { w.append(lines.get(i)); w.append((char)10); }
-            w.flush(); w.close();
-            if (!lines.isEmpty() && tmp.length() == 0) { tmp.delete(); return false; }
+            writeText(tmp, enc);
+            if (!plain.isEmpty() && tmp.length() == 0) { tmp.delete(); return false; }
             File bak = new File(f.getAbsolutePath() + ".bak");
             if (f.exists()) {
-                if (bak.exists()) bak.delete();
-                if (!f.renameTo(bak)) { tmp.delete(); return false; }
+                String oldRaw = readRaw(f);
+                if (oldRaw == null) { tmp.delete(); return false; }
+                if (bak.exists() && !bak.delete()) { /* 尽量继续，下面 rename 失败再处理 */ }
+                if (oldRaw.length() == 0) {
+                    if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法删除空旧文件"; return false; }
+                } else if (TokenCrypto.isEncrypted(oldRaw)) {
+                    // 旧文件已是密文：直接改名作备份，备份同样是密文
+                    if (!f.renameTo(bak)) {
+                        // 退路：把旧密文写进 .bak 后删除旧文件
+                        writeText(bak, oldRaw);
+                        if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法替换旧文件"; return false; }
+                    }
+                } else {
+                    // 旧文件是明文：加密后再作为 .bak，绝不把明文留在磁盘上
+                    String bakEnc = TokenCrypto.encrypt(oldRaw, getEncryptionKey());
+                    writeText(bak, bakEnc);
+                    if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法替换旧文件"; return false; }
+                }
             }
             if (!tmp.renameTo(f)) {
                 if (bak.exists()) bak.renameTo(f);
                 tmp.delete();
+                lastError = "write fail: rename";
                 return false;
             }
             return true;

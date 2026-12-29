@@ -2,6 +2,7 @@ package com.tencent.open.agent;
 
 import android.app.Activity;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -174,6 +175,43 @@ public class AgentActivity extends BaseActivity {
             try { loginClient.cancelPending(); } catch (Throwable ignored) {}
         }
         super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // 本页面 launchMode 是 singleTask：外部游戏再次拉起时会复用这个实例。
+        // 这里必须把 intent 换掉，否则 isOpenedByShqInternal() 会拿上一次启动的 intent 判断，
+        // 出现「外部打开被当成内部」或「内部打开被当成外部」的误判。
+        if (intent != null) {
+            setIntent(intent);
+        }
+    }
+
+    /**
+     * 判断这个页面是不是 shq 自己打开的。
+     *
+     * MainActivity.startAgentActivity() 启动时会带 "mode" extra，calling activity 也是本应用；
+     * 游戏（外部调用方）一般直接 ACTION_VIEW 拉起，没有 "mode" extra，calling activity
+     * 要么是别的包名、要么为 null。只有内部打开才走原来的手动抓号流程，
+     * 「抓号自登」只对外部游戏打开的页面生效，不能影响应用内打开的抓号页。
+     */
+    private boolean isOpenedByShqInternal() {
+        try {
+            Intent intent = getIntent();
+            if (intent != null && intent.hasExtra("mode")) {
+                return true;
+            }
+            ComponentName caller = getCallingActivity();
+            if (caller != null) {
+                String pkg = caller.getPackageName();
+                if (pkg != null && pkg.equals(getPackageName())) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private void setupLoginMode() {
@@ -391,7 +429,7 @@ public class AgentActivity extends BaseActivity {
             plainText.setText(url2);
             updateAutoGameHint(url2);
             performLogin(url2);
-        });
+        }, true);
     }
 
     private void updateAutoGameHint(String url) {
@@ -446,8 +484,11 @@ public class AgentActivity extends BaseActivity {
                 String saved = normalizeAuthUrl(url);
                 saveRawDataToPreferences(saved);
 
-                // 抓号自登：抓号模式扫完码后，后台静默用抓到的 token 完成上号
+                // 抓号自登：抓号模式扫完码后，后台静默用抓到的 token 完成上号。
+                // 只对外部游戏拉起的页面生效；shq 应用内打开的抓号页仍按原流程
+                // 保存 token、显示「继续抓下一个」、清登录态，不自动结束页面。
                 final boolean autoFakeLogin = "capture".equals(currentMode)
+                        && !isOpenedByShqInternal()
                         && getSharedPreferences("myPrefs", MODE_PRIVATE)
                                 .getBoolean("fake_normal_qr_login", false);
 
