@@ -33,6 +33,12 @@ public final class TokenCrypto {
     private static final int TAG_BITS = 128;
     private static final int MIN_SALT_BYTES = 8;
     private static final int MIN_IV_BYTES = 12;
+    private static final int VERIFIER_SALT_BYTES = 16;
+    private static final int VERIFIER_ITERATIONS_SHA256 = 120000;
+    private static final int VERIFIER_ITERATIONS_SHA1 = 100000;
+    private static final int VERIFIER_BYTES = 32;
+    /** 密钥校验串前缀：SHQV1:<算法>:<迭代次数>:<salt 十六进制>:<哈希十六进制>。 */
+    public static final String VERIFIER_PREFIX = "SHQV1:";
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final SecureRandom RNG = new SecureRandom();
 
@@ -110,6 +116,89 @@ public final class TokenCrypto {
             // AEADBadTagException：密钥不对或密文被篡改/损坏，按约定返回 null
             return null;
         }
+    }
+
+    /**
+     * 生成密钥校验串：只保存随机盐和 PBKDF2 哈希，不保存密钥本身。
+     * 用于校验用户输入的密钥是否正确（正确才允许修改/清除密钥）。
+     */
+    public static String makeVerifier(String key) {
+        if (key == null || key.isEmpty()) throw new IllegalArgumentException("key is empty");
+        byte[] salt = new byte[VERIFIER_SALT_BYTES];
+        RNG.nextBytes(salt);
+        String alg;
+        int iterations;
+        byte[] hash;
+        try {
+            alg = "PBKDF2WithHmacSHA256";
+            iterations = VERIFIER_ITERATIONS_SHA256;
+            hash = deriveVerifier(key, salt, iterations, alg);
+        } catch (Exception sha256Missing) {
+            // Android 8.0 以下没有 PBKDF2WithHmacSHA256，退回 SHA1
+            alg = "PBKDF2WithHmacSHA1";
+            iterations = VERIFIER_ITERATIONS_SHA1;
+            try {
+                hash = deriveVerifier(key, salt, iterations, alg);
+            } catch (Exception e) {
+                throw new IllegalStateException("verifier failed: " + e, e);
+            }
+        }
+        String tag = alg.endsWith("SHA256") ? "S256" : "S1";
+        return VERIFIER_PREFIX + tag + ":" + iterations + ":" + toHex(salt) + ":" + toHex(hash);
+    }
+
+    /**
+     * 校验密钥是否与 {@link #makeVerifier} 生成的校验串匹配。
+     * 任何格式错误、算法不可用或密钥不匹配都返回 false，不抛异常。
+     */
+    public static boolean verifyKey(String key, String verifier) {
+        if (key == null || key.isEmpty() || verifier == null) return false;
+        if (!verifier.startsWith(VERIFIER_PREFIX)) return false;
+        String body = verifier.substring(VERIFIER_PREFIX.length());
+        String[] parts = body.split(":");
+        if (parts.length != 4) return false;
+        String alg;
+        if ("S256".equals(parts[0])) alg = "PBKDF2WithHmacSHA256";
+        else if ("S1".equals(parts[0])) alg = "PBKDF2WithHmacSHA1";
+        else return false;
+        int iterations;
+        try {
+            iterations = Integer.parseInt(parts[1]);
+        } catch (Exception e) {
+            return false;
+        }
+        if (iterations < 1000 || iterations > 1000000) return false;
+        byte[] salt = fromHex(parts[2]);
+        byte[] expected = fromHex(parts[3]);
+        if (salt == null || expected == null) return false;
+        if (salt.length < MIN_SALT_BYTES || expected.length != VERIFIER_BYTES) return false;
+        try {
+            byte[] actual = deriveVerifier(key, salt, iterations, alg);
+            return constantTimeEquals(actual, expected);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static byte[] deriveVerifier(String key, byte[] salt, int iterations, String alg) throws Exception {
+        char[] chars = key.toCharArray();
+        PBEKeySpec spec = new PBEKeySpec(chars, salt, iterations, VERIFIER_BYTES * 8);
+        try {
+            SecretKeyFactory factory = SecretKeyFactory.getInstance(alg);
+            return factory.generateSecret(spec).getEncoded();
+        } finally {
+            Arrays.fill(chars, '\0');
+            spec.clearPassword();
+        }
+    }
+
+    /** 常量时间比较，避免通过耗时差异猜测哈希。 */
+    public static boolean constantTimeEquals(byte[] a, byte[] b) {
+        if (a == null || b == null) return false;
+        int diff = a.length ^ b.length;
+        int n = Math.min(a.length, b.length);
+        for (int i = 0; i < n; i++) diff |= a[i] ^ b[i];
+        return diff == 0;
     }
 
     private static SecretKeySpec deriveKey(String key, byte[] salt) throws Exception {

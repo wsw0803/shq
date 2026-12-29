@@ -76,4 +76,64 @@ public class TokenCryptoTest {
         assertEquals(TOKEN, TokenCrypto.decrypt(stored, key));
         assertNull(TokenCrypto.decrypt(stored, DEFAULT_KEY));
     }
+
+    // ---- 密钥校验哈希（makeVerifier / verifyKey / constantTimeEquals）----
+
+    @Test public void verifierMatchesOnlyCorrectKey() {
+        String key = "my-secret";
+        String verifier = TokenCrypto.makeVerifier(key);
+        assertNotNull(verifier);
+        assertTrue("校验串必须带 SHQV1 前缀", verifier.startsWith(TokenCrypto.VERIFIER_PREFIX));
+        assertTrue("正确密钥必须校验通过", TokenCrypto.verifyKey(key, verifier));
+        assertFalse("校验串不能包含密钥明文", verifier.contains(key));
+        assertFalse("错误密钥必须校验失败", TokenCrypto.verifyKey("wrong-secret", verifier));
+        assertFalse(TokenCrypto.verifyKey(key + "x", verifier));
+        assertFalse(TokenCrypto.verifyKey("", verifier));
+        assertFalse(TokenCrypto.verifyKey(null, verifier));
+        assertFalse(TokenCrypto.verifyKey(key, null));
+        assertFalse(TokenCrypto.verifyKey(key, ""));
+        assertFalse(TokenCrypto.verifyKey(key, "garbage"));
+        assertFalse(TokenCrypto.verifyKey(key, TokenCrypto.VERIFIER_PREFIX));
+        assertFalse(TokenCrypto.verifyKey(key, TokenCrypto.VERIFIER_PREFIX + "zz"));
+        assertFalse(TokenCrypto.verifyKey(key, verifier + ":extra"));
+        // 正确的密钥仍然可用
+        assertTrue(TokenCrypto.verifyKey(key, verifier));
+    }
+
+    @Test public void sameKeyProducesDifferentVerifiersButBothVerify() {
+        String key = "my-secret";
+        String first = TokenCrypto.makeVerifier(key);
+        String second = TokenCrypto.makeVerifier(key);
+        assertNotEquals("随机盐：同一密钥两次生成的校验串必须不同", first, second);
+        assertTrue(TokenCrypto.verifyKey(key, first));
+        assertTrue(TokenCrypto.verifyKey(key, second));
+    }
+
+    @Test public void tamperedVerifierHashIsRejected() {
+        String key = "my-secret";
+        String verifier = TokenCrypto.makeVerifier(key);
+        int lastColon = verifier.lastIndexOf(':');
+        assertTrue("校验串应包含哈希段", lastColon > 0 && lastColon < verifier.length() - 1);
+        char last = verifier.charAt(verifier.length() - 1);
+        char swapped = last == '0' ? '1' : '0';
+        String tamperedLast = verifier.substring(0, verifier.length() - 1) + swapped;
+        assertFalse("篡改哈希最后一位后必须校验失败", TokenCrypto.verifyKey(key, tamperedLast));
+        char mid = verifier.charAt(lastColon + 1);
+        char midSwapped = mid == 'a' ? 'b' : 'a';
+        String tamperedMid = verifier.substring(0, lastColon + 1) + midSwapped + verifier.substring(lastColon + 2);
+        assertFalse("篡改哈希中间一位后必须校验失败", TokenCrypto.verifyKey(key, tamperedMid));
+        // 原串仍然有效，说明失败不是格式问题
+        assertTrue(TokenCrypto.verifyKey(key, verifier));
+    }
+
+    @Test public void constantTimeEqualsHandlesAllCases() {
+        byte[] a = new byte[]{1, 2, 3, 4};
+        assertTrue(TokenCrypto.constantTimeEquals(a, new byte[]{1, 2, 3, 4}));
+        assertTrue(TokenCrypto.constantTimeEquals(new byte[0], new byte[0]));
+        assertFalse("不同长度必须为 false", TokenCrypto.constantTimeEquals(a, new byte[]{1, 2, 3}));
+        assertFalse("不同内容必须为 false", TokenCrypto.constantTimeEquals(a, new byte[]{1, 2, 3, 5}));
+        assertFalse(TokenCrypto.constantTimeEquals(a, null));
+        assertFalse(TokenCrypto.constantTimeEquals(null, a));
+        assertFalse(TokenCrypto.constantTimeEquals(null, null));
+    }
 }

@@ -784,40 +784,49 @@ public class TokenDialog {
 
     public static String segment(TokenStore.Entry e) {
         StringBuilder sb = new StringBuilder();
+        if (e != null && !TextUtils.isEmpty(e.note)) sb.append(e.note).append(" ");
         if (!TextUtils.isEmpty(e.time)) sb.append(e.time).append(" | ");
         if (!TextUtils.isEmpty(e.game)) sb.append(e.game).append(" | ");
         sb.append(TokenStore.rebuildUrl(e));
         if (!TextUtils.isEmpty(e.mode)) sb.append(" | ").append(e.mode);
         return sb.toString();
     }
-    /** 设置 Token 密钥：外观与「手动添加 Token」一致。 */
-    public static void showKeyDialog(final Context c, final Runnable onDone) {
-        final Dialog d = new Dialog(c);
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout root = new LinearLayout(c);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(glass(c, 20, true));
-        int p = dp(c, 16);
-        root.setPadding(p, p, p, p);
 
-        TextView title = new TextView(c);
-        title.setText("设置 Token 密钥");
-        title.setTextColor(0xFFF5F7FA);
-        title.setTextSize(16);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, dp(c, 10));
-        root.addView(title);
+    // ===== Token 密钥弹窗公共工具 =====
 
-        TextView hint = new TextView(c);
-        hint.setText("修改后会重新加密所有 Token 和 .bak 备份，请牢记新密钥");
-        hint.setTextColor(0xFF8A9BB8);
-        hint.setTextSize(11);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, 0, 0, dp(c, 12));
-        root.addView(hint);
+    /** 回到主线程执行（c 是 Activity 时走 runOnUiThread，否则 post 到主线程 Looper）。 */
+    private static void uiPost(final Context c, final Runnable r) {
+        if (r == null) return;
+        if (c instanceof android.app.Activity) {
+            ((android.app.Activity) c).runOnUiThread(r);
+        } else {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
+        }
+    }
 
-        final android.widget.EditText et = new android.widget.EditText(c);
-        et.setHint("输入新密钥（默认 123456）");
+    /** 主线程 Toast（吞掉 Context 失效等异常）。 */
+    private static void toastUi(final Context c, final String msg) {
+        if (c == null) return;
+        try {
+            android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 指纹验证是否可用：只有 Activity 才可能可用。 */
+    private static boolean fingerprintAvailable(final Context c) {
+        if (!(c instanceof android.app.Activity)) return false;
+        try {
+            return FingerprintAuth.isAvailable(c);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 密钥输入框统一样式（密码掩码、单行）。 */
+    private static android.widget.EditText keyInput(final Context c, final String hint) {
+        android.widget.EditText et = new android.widget.EditText(c);
+        et.setHint(hint);
         et.setTextColor(0xFFE6EEF8);
         et.setHintTextColor(0xFF8A9BB8);
         et.setTextSize(13);
@@ -826,62 +835,419 @@ public class TokenDialog {
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         et.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
         et.setBackground(glass(c, 12, false));
-        root.addView(et);
+        return et;
+    }
 
-        TextView ok = new TextView(c);
-        ok.setText("保 存");
-        ok.setTextColor(0xFF34D399);
-        ok.setTextSize(14);
-        ok.setGravity(Gravity.CENTER);
-        ok.setPadding(0, dp(c, 16), 0, dp(c, 8));
-        ok.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                final String key = et.getText().toString().trim();
-                if (key.isEmpty()) {
-                    android.widget.Toast.makeText(c, "密钥不能为空", android.widget.Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                new Thread(new Runnable() {
-                    public void run() {
-                        final boolean ok = TokenStore.setEncryptionKey(key);
-                        final String err = TokenStore.lastError;
-                        if (c instanceof android.app.Activity) {
-                            ((android.app.Activity) c).runOnUiThread(new Runnable() {
-                                public void run() {
-                                    d.dismiss();
-                                    android.widget.Toast.makeText(c,
-                                            ok ? "Token 密钥已更新"
-                                                    : ("设置失败: " + (err == null || err.isEmpty() ? "未知错误" : err)),
-                                            android.widget.Toast.LENGTH_LONG).show();
-                                    if (ok && onDone != null) onDone.run();
-                                }
-                            });
-                        }
-                    }
-                }).start();
+    /** 弹窗内容滚动容器：透明玻璃底，最大高度约屏高 82%，小屏可滚动不裁切。 */
+    private static ScrollView keyScroll(final Context c, final LinearLayout root) {
+        final int maxH = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.82f);
+        ScrollView sv = new ScrollView(c) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int hSpec = MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST);
+                super.onMeasure(widthMeasureSpec, hSpec);
             }
-        });
-        root.addView(ok);
+        };
+        sv.setBackground(glass(c, 20, true));
+        int p = dp(c, 16);
+        sv.setPadding(p, p, p, p);
+        sv.addView(root, new ScrollView.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
 
-        TextView cancel = new TextView(c);
-        cancel.setText("取消");
-        cancel.setTextColor(0xFF8A9BB8);
-        cancel.setTextSize(12);
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { d.dismiss(); }
-        });
-        root.addView(cancel);
+    private static TextView keyText(final Context c, final String text, final int color, final float sizeSp) {
+        TextView tv = new TextView(c);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(sizeSp);
+        tv.setGravity(Gravity.CENTER);
+        return tv;
+    }
 
-        d.setContentView(root);
+    /** 展示弹窗：宽屏宽 0.88，高度 WRAP_CONTENT（内容由 ScrollView 限制最大高度）。 */
+    private static void showKeyDialogWindow(final Context c, final Dialog d, final ScrollView sv) {
+        d.setContentView(sv);
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
             WindowManager.LayoutParams wp = w.getAttributes();
-            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.86f);
+            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.88f);
+            wp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             w.setAttributes(wp);
         }
         d.show();
+    }
+
+    /**
+     * 校验当前密钥（纯 CPU，放后台线程）；不通过或留空时尝试系统指纹验证。
+     * 验证通过后在主线程调用 onAuthorized；失败/取消时重置 busy 并 Toast 提示。
+     */
+    private static void verifyCurrentKeyThenAuthorize(final Context c, final Dialog d, final String typedKey,
+                                                      final boolean fpAvail, final boolean[] busy,
+                                                      final Runnable onAuthorized) {
+        new Thread(new Runnable() {
+            public void run() {
+                boolean verified = false;
+                if (!TextUtils.isEmpty(typedKey)) {
+                    try {
+                        verified = TokenStore.verifyEncryptionKey(typedKey);
+                    } catch (Throwable t) {
+                        verified = false;
+                    }
+                }
+                final boolean verifiedFinal = verified;
+                uiPost(c, new Runnable() {
+                    public void run() {
+                        if (verifiedFinal) {
+                            if (onAuthorized != null) onAuthorized.run();
+                            return;
+                        }
+                        // 弹窗已关闭或页面正在结束时，不再弹出指纹验证
+                        if (d != null && !d.isShowing()) {
+                            if (busy != null) busy[0] = false;
+                            return;
+                        }
+                        if (c instanceof android.app.Activity
+                                && (((android.app.Activity) c).isFinishing()
+                                || (((android.app.Activity) c).isDestroyed()))) {
+                            if (busy != null) busy[0] = false;
+                            return;
+                        }
+                        if (fpAvail && c instanceof android.app.Activity) {
+                            try {
+                                FingerprintAuth.authenticate((android.app.Activity) c,
+                                        "验证 Token 密钥", "请验证已录入的指纹以继续",
+                                        new FingerprintAuth.Callback() {
+                                            public void onSuccess() {
+                                                if (onAuthorized != null) onAuthorized.run();
+                                            }
+
+                                            public void onError(String message) {
+                                                if (busy != null) busy[0] = false;
+                                                if (d != null) d.setCancelable(true);
+                                                toastUi(c, TextUtils.isEmpty(message) ? "指纹验证未通过" : message);
+                                            }
+                                        });
+                                return;
+                            } catch (Throwable ignored) {
+                                // 指纹启动失败，按不可用处理
+                            }
+                        }
+                        if (busy != null) busy[0] = false;
+                        if (d != null) d.setCancelable(true);
+                        if (fpAvail) {
+                            toastUi(c, TextUtils.isEmpty(typedKey)
+                                    ? "请输入当前密钥，或使用已录入的指纹验证"
+                                    : "当前密钥不正确，且指纹验证未通过");
+                        } else if (TextUtils.isEmpty(typedKey)) {
+                            toastUi(c, "请输入当前密钥");
+                        } else {
+                            toastUi(c, "当前密钥不正确");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 后台重加密所有 Token 与 .bak，完成后回主线程收尾。 */
+    private static void doSetEncryptionKey(final Context c, final Dialog d, final String newKey,
+                                           final Runnable onDone, final boolean[] busy) {
+        new Thread(new Runnable() {
+            public void run() {
+                boolean ok = false;
+                String err = null;
+                try {
+                    ok = TokenStore.setEncryptionKey(newKey);
+                    err = TokenStore.lastError;
+                } catch (Throwable t) {
+                    ok = false;
+                    err = String.valueOf(t);
+                }
+                final boolean okFinal = ok;
+                final String errFinal = err;
+                uiPost(c, new Runnable() {
+                    public void run() {
+                        if (okFinal) {
+                            try {
+                                if (d != null && d.isShowing()) d.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                            toastUi(c, "Token 密钥已更新");
+                            if (onDone != null) onDone.run();
+                        } else {
+                            if (busy != null) busy[0] = false;
+                            if (d != null) d.setCancelable(true);
+                            toastUi(c, "设置失败: " + (TextUtils.isEmpty(errFinal) ? "未知错误" : errFinal));
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 后台解密所有 Token 与 .bak 为明文并删除密钥，完成后回主线程收尾。 */
+    private static void doClearEncryptionKey(final Context c, final Dialog d,
+                                             final Runnable onDone, final boolean[] busy) {
+        new Thread(new Runnable() {
+            public void run() {
+                boolean ok = false;
+                String err = null;
+                try {
+                    ok = TokenStore.clearEncryptionKey();
+                    err = TokenStore.lastError;
+                } catch (Throwable t) {
+                    ok = false;
+                    err = String.valueOf(t);
+                }
+                final boolean okFinal = ok;
+                final String errFinal = err;
+                uiPost(c, new Runnable() {
+                    public void run() {
+                        if (okFinal) {
+                            try {
+                                if (d != null && d.isShowing()) d.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                            toastUi(c, "Token 密钥已清除，Token 将以明文保存");
+                            if (onDone != null) onDone.run();
+                        } else {
+                            if (busy != null) busy[0] = false;
+                            if (d != null) d.setCancelable(true);
+                            toastUi(c, "清除失败: " + (TextUtils.isEmpty(errFinal) ? "未知错误" : errFinal));
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 设置 Token 密钥：外观与「手动添加 Token」一致。 */
+    public static void showKeyDialog(final Context c, final Runnable onDone) {
+        if (c == null) return;
+        final boolean hasKey = TokenStore.hasEncryptionKey();
+        final boolean fpAvail = fingerprintAvailable(c);
+        final boolean[] busy = new boolean[1];
+
+        final Dialog d = new Dialog(c);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(c);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = keyText(c, "设置 Token 密钥", 0xFFF5F7FA, 16);
+        title.setPadding(0, 0, 0, dp(c, 8));
+        root.addView(title);
+
+        TextView status = keyText(c,
+                hasKey ? "当前: 已设置密钥（Token 加密保存）" : "当前: 未设置（Token 明文保存）",
+                hasKey ? 0xFF34D399 : 0xFFFBBF24, 12);
+        status.setPadding(0, 0, 0, dp(c, 8));
+        root.addView(status);
+
+        TextView hint = keyText(c, "修改后会重新加密所有 Token 和 .bak 备份，请牢记新密钥", 0xFF8A9BB8, 11);
+        hint.setPadding(0, 0, 0, dp(c, 12));
+        root.addView(hint);
+
+        final android.widget.EditText etCurrent;
+        if (hasKey) {
+            TextView curLabel = keyText(c, "当前密钥", 0xFFB9C6DA, 12);
+            curLabel.setGravity(Gravity.START);
+            curLabel.setPadding(0, 0, 0, dp(c, 4));
+            root.addView(curLabel);
+            etCurrent = keyInput(c, "输入当前密钥（用于验证）");
+            root.addView(etCurrent);
+            TextView curTip = keyText(c, "输入当前密钥验证；忘记时可使用系统指纹验证", 0xFF8A9BB8, 11);
+            curTip.setGravity(Gravity.START);
+            curTip.setPadding(0, dp(c, 6), 0, dp(c, 10));
+            root.addView(curTip);
+        } else {
+            etCurrent = null;
+        }
+
+        final android.widget.EditText etNew = keyInput(c, "输入新密钥");
+        root.addView(etNew);
+
+        final android.widget.EditText etConfirm = keyInput(c, "再次输入新密钥");
+        LinearLayout.LayoutParams cflp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cflp.topMargin = dp(c, 8);
+        etConfirm.setLayoutParams(cflp);
+        root.addView(etConfirm);
+
+        TextView save = keyText(c, "保存新密钥", 0xFF34D399, 14);
+        save.setPadding(0, dp(c, 16), 0, dp(c, 8));
+        save.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (busy[0]) return;
+                final String k1 = etNew.getText().toString().trim();
+                final String k2 = etConfirm.getText().toString().trim();
+                if (k1.isEmpty()) {
+                    toastUi(c, "新密钥不能为空");
+                    return;
+                }
+                if (!k1.equals(k2)) {
+                    toastUi(c, "两次输入的新密钥不一致");
+                    return;
+                }
+                busy[0] = true;
+                d.setCancelable(false);
+                final Runnable doSet = new Runnable() {
+                    public void run() {
+                        if (!d.isShowing()) {
+                            busy[0] = false;
+                            return;
+                        }
+                        doSetEncryptionKey(c, d, k1, onDone, busy);
+                    }
+                };
+                if (hasKey) {
+                    final String typed = etCurrent == null ? "" : etCurrent.getText().toString().trim();
+                    verifyCurrentKeyThenAuthorize(c, d, typed, fpAvail, busy, doSet);
+                } else if (fpAvail) {
+                    try {
+                        FingerprintAuth.authenticate((android.app.Activity) c,
+                                "设置 Token 密钥", "请验证已录入的指纹以设置密钥",
+                                new FingerprintAuth.Callback() {
+                                    public void onSuccess() {
+                                        doSet.run();
+                                    }
+
+                                    public void onError(String message) {
+                                        busy[0] = false;
+                                        d.setCancelable(true);
+                                        toastUi(c, "指纹验证未通过，未设置密钥");
+                                    }
+                                });
+                    } catch (Throwable ignored) {
+                        // 指纹启动失败时不能绕过验证
+                        busy[0] = false;
+                        d.setCancelable(true);
+                        toastUi(c, "指纹验证启动失败，未设置密钥");
+                    }
+                } else {
+                    doSet.run();
+                }
+            }
+        });
+        root.addView(save);
+
+        if (hasKey) {
+            TextView clear = keyText(c, "清除 Token 密钥", 0xFFF87171, 14);
+            clear.setPadding(0, dp(c, 4), 0, dp(c, 8));
+            clear.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (busy[0]) return;
+                    busy[0] = true;
+                    d.setCancelable(false);
+                    final String typed = etCurrent == null ? "" : etCurrent.getText().toString().trim();
+                    verifyCurrentKeyThenAuthorize(c, d, typed, fpAvail, busy, new Runnable() {
+                        public void run() {
+                            if (!d.isShowing()) {
+                                busy[0] = false;
+                                return;
+                            }
+                            doClearEncryptionKey(c, d, onDone, busy);
+                        }
+                    });
+                }
+            });
+            root.addView(clear);
+        }
+
+        TextView cancel = keyText(c, "取消", 0xFF8A9BB8, 12);
+        cancel.setPadding(0, dp(c, 8), 0, dp(c, 4));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (busy[0]) return;
+                d.dismiss();
+            }
+        });
+        root.addView(cancel);
+
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                FingerprintAuth.cancel();
+            }
+        });
+        showKeyDialogWindow(c, d, keyScroll(c, root));
+    }
+
+    /** 清除 Token 密钥：仅已设置密钥时可用，需先验证当前密钥或系统指纹。 */
+    public static void showClearKeyDialog(final Context c, final Runnable onDone) {
+        if (c == null) return;
+        if (!TokenStore.hasEncryptionKey()) {
+            toastUi(c, "当前未设置 Token 密钥，Token 已明文保存");
+            return;
+        }
+        final boolean fpAvail = fingerprintAvailable(c);
+        final boolean[] busy = new boolean[1];
+
+        final Dialog d = new Dialog(c);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(c);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = keyText(c, "清除 Token 密钥", 0xFFF5F7FA, 16);
+        title.setPadding(0, 0, 0, dp(c, 8));
+        root.addView(title);
+
+        TextView hint = keyText(c, "清除后所有 Token 和 .bak 备份将改为明文保存", 0xFF8A9BB8, 11);
+        hint.setPadding(0, 0, 0, dp(c, 12));
+        root.addView(hint);
+
+        TextView curLabel = keyText(c, "当前密钥", 0xFFB9C6DA, 12);
+        curLabel.setGravity(Gravity.START);
+        curLabel.setPadding(0, 0, 0, dp(c, 4));
+        root.addView(curLabel);
+
+        final android.widget.EditText etCurrent = keyInput(c, "输入当前密钥（用于验证）");
+        root.addView(etCurrent);
+
+        TextView curTip = keyText(c, "输入当前密钥验证；忘记时可使用系统指纹验证", 0xFF8A9BB8, 11);
+        curTip.setGravity(Gravity.START);
+        curTip.setPadding(0, dp(c, 6), 0, dp(c, 4));
+        root.addView(curTip);
+
+        TextView ok = keyText(c, "确认清除", 0xFFF87171, 14);
+        ok.setPadding(0, dp(c, 16), 0, dp(c, 8));
+        ok.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (busy[0]) return;
+                busy[0] = true;
+                d.setCancelable(false);
+                final String typed = etCurrent.getText().toString().trim();
+                verifyCurrentKeyThenAuthorize(c, d, typed, fpAvail, busy, new Runnable() {
+                    public void run() {
+                        if (!d.isShowing()) {
+                            busy[0] = false;
+                            return;
+                        }
+                        doClearEncryptionKey(c, d, onDone, busy);
+                    }
+                });
+            }
+        });
+        root.addView(ok);
+
+        TextView cancel = keyText(c, "取消", 0xFF8A9BB8, 12);
+        cancel.setPadding(0, dp(c, 8), 0, dp(c, 4));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (busy[0]) return;
+                d.dismiss();
+            }
+        });
+        root.addView(cancel);
+
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                FingerprintAuth.cancel();
+            }
+        });
+        showKeyDialogWindow(c, d, keyScroll(c, root));
     }
 
     private static void showAddDialog(final Context c, final Dialog parent) {

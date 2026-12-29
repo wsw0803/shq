@@ -100,8 +100,7 @@ public class MainActivity extends BaseActivity {
     private Button selectDirectoryButton;
     private Button fakeQrLoginButton;
     private Button floatingSwitchButton;
-    private Button mirrorAppidButton;
-    private Button localAppidButton;
+    private Button appidSourceButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
     private TextView tvLog;
@@ -119,6 +118,8 @@ public class MainActivity extends BaseActivity {
     private String selectedGameName = "";
     private Uri storageUri = null;
     private boolean useSaf = false;
+    /** 游戏列表来源切换代次：用于丢弃切换前发出的在途镜像请求结果。 */
+    private int gameListGeneration = 0;
 
     /** 一个 GitHub Release 的下载信息。 */
     private static class ReleaseInfo {
@@ -281,15 +282,9 @@ public class MainActivity extends BaseActivity {
             floatingSwitchButton.setOnClickListener(v -> toggleFloatingSwitch());
             updateFloatingSwitchButton();
         }
-        mirrorAppidButton = findViewById(R.id.btn_mirror_appid);
-        if (mirrorAppidButton != null) {
-            mirrorAppidButton.setOnClickListener(v -> selectMirrorAppid());
-        }
-        localAppidButton = findViewById(R.id.btn_local_appid);
-        if (localAppidButton != null) {
-            localAppidButton.setOnClickListener(v -> selectLocalAppid());
-        }
-        updateMirrorAppidButton();
+        appidSourceButton = findViewById(R.id.btn_appid_source);
+        if (appidSourceButton != null) appidSourceButton.setOnClickListener(v -> toggleAppidSource());
+        updateAppidSourceButton();
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
         showButton = findViewById(R.id.btn_show);
@@ -315,6 +310,10 @@ public class MainActivity extends BaseActivity {
                 TokenDialog.show(this, "", null, false);
             });
         }
+        android.widget.Button copyToken = findViewById(R.id.btn_copy_token);
+        if (copyToken != null) {
+            copyToken.setOnClickListener(v -> showCopyTokenMenu());
+        }
         android.widget.Button sb = findViewById(R.id.btn_settings);
         if (sb == null) return;
         sb.setOnClickListener(v -> startActivity(new android.content.Intent(this, SettingsActivity.class)));
@@ -335,7 +334,9 @@ public class MainActivity extends BaseActivity {
                 "复制 pay_token",
                 "复制 expires_in",
                 "复制完整链接",
-                "复制全部 token（全部分段逐行）"
+                "复制本账号记录（含备注）",
+                "复制全部 token（全部分段逐行）",
+                "复制全部记录（含备注，可直接导入）"
         };
         new AlertDialog.Builder(this)
                 .setTitle("复制 Token · " + (selectedGameName.isEmpty() ? e.game : selectedGameName))
@@ -346,8 +347,12 @@ public class MainActivity extends BaseActivity {
                         case 2: TokenStore.copy("pay_token", e.payToken, this); break;
                         case 3: TokenStore.copy("expires_in", e.expiresIn, this); break;
                         case 4: TokenStore.copy("完整链接", TokenStore.rebuildUrl(e), this); break;
-                        default:
+                        case 5: TokenStore.copy("账号记录", TokenStore.copyableLine(e), this); break;
+                        case 6:
                             TokenStore.copy("全部 token", allSegments(list), this);
+                            break;
+                        default:
+                            TokenStore.copy("全部记录", allRecords(list), this);
                             break;
                     }
                     addLog("[Token] 已复制: " + items[which]);
@@ -359,11 +364,26 @@ public class MainActivity extends BaseActivity {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < list.size(); i++) {
             TokenStore.Entry e = list.get(i);
-            sb.append("[").append(e.game).append("] ").append(e.time).append("\n");
+            sb.append("[").append(e.game).append("] ").append(e.time);
+            if (e.note != null && !e.note.isEmpty()) {
+                sb.append("  备注: ").append(e.note);
+            }
+            sb.append("\n");
             sb.append("access_token=").append(e.accessToken).append("\n");
             sb.append("openid=").append(e.openid).append("\n");
             sb.append("pay_token=").append(e.payToken).append("\n");
             sb.append("expires_in=").append(e.expiresIn).append("\n\n");
+        }
+        return sb.toString().trim();
+    }
+
+    /** 全部记录：每行一条可直接导入的存档行（含备注）。 */
+    private String allRecords(java.util.List<TokenStore.Entry> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            TokenStore.Entry e = list.get(i);
+            if (i > 0) sb.append("\n");
+            sb.append(TokenStore.copyableLine(e));
         }
         return sb.toString().trim();
     }
@@ -1024,48 +1044,23 @@ public class MainActivity extends BaseActivity {
         return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_MIRROR_APPID, true);
     }
 
-    private boolean isLocalAppidEnabled() {
-        return !isMirrorAppidEnabled();
-    }
-
-    private void updateMirrorAppidButton() {
-        boolean mirror = isMirrorAppidEnabled();
-        if (mirrorAppidButton != null) {
-            mirrorAppidButton.setText(mirror ? "镜像AppID: 开启" : "镜像AppID: 关闭");
-        }
-        if (localAppidButton != null) {
-            localAppidButton.setText(mirror ? "本地AppID: 关闭" : "本地AppID: 开启");
+    private void updateAppidSourceButton() {
+        if (appidSourceButton != null) {
+            appidSourceButton.setText(isMirrorAppidEnabled() ? "appid:镜像" : "appid:本地");
         }
     }
 
-    /** 镜像AppID 与 本地AppID 二选一：开启镜像时关闭本地。 */
-    private void selectMirrorAppid() {
-        if (isMirrorAppidEnabled()) {
-            Toast.makeText(this, "镜像AppID 已开启", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
-                .putBoolean(KEY_MIRROR_APPID, true).apply();
-        updateMirrorAppidButton();
-        addLog("[镜像] 镜像AppID 已开启（本地AppID 已关闭）");
-        switchGameListSource();
-    }
-
-    /** 镜像AppID 与 本地AppID 二选一：开启本地时关闭镜像。 */
-    private void selectLocalAppid() {
-        if (isLocalAppidEnabled()) {
-            Toast.makeText(this, "本地AppID 已开启", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
-                .putBoolean(KEY_MIRROR_APPID, false).apply();
-        updateMirrorAppidButton();
-        addLog("[镜像] 本地AppID 已开启（镜像AppID 已关闭）");
+    private void toggleAppidSource() {
+        boolean mirror = !isMirrorAppidEnabled();
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_MIRROR_APPID, mirror).apply();
+        updateAppidSourceButton();
+        addLog("[镜像] appid 来源已切换为" + (mirror ? "镜像" : "本地"));
         switchGameListSource();
     }
 
     /** 切换 AppID 来源：清掉上一模式的缓存后按当前选择重新加载。 */
     private void switchGameListSource() {
+        gameListGeneration++;
         getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_SYNCED_DATA).apply();
         gameList.clear();
         try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
@@ -1094,6 +1089,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void loadGameListFromRepo() {
+        final int generation = gameListGeneration;
         addLog("[镜像] 正在拉取游戏列表...");
         new Thread(() -> {
             String body = null;
@@ -1138,6 +1134,10 @@ public class MainActivity extends BaseActivity {
             final String finalBody = body;
             final String finalError = lastError;
             runOnUiThread(() -> {
+                if (generation != gameListGeneration || !isMirrorAppidEnabled()) {
+                    // 期间切换过 appid 来源（或已切到本地），丢弃旧请求结果，避免覆盖本地列表
+                    return;
+                }
                 if (finalBody == null) {
                     addLog("[镜像] 拉取失败，继续使用本地/内置列表");
                     return;

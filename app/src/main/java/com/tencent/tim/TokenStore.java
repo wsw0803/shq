@@ -13,51 +13,230 @@ public class TokenStore {
     public static final String ROOT_NAME = "WEI";
     public static final String DATA_NAME = "";
     public static final String FILE_NAME = "数据.txt";
-    /** 默认加密密钥：用户未自定义时使用。 */
-    public static final String DEFAULT_KEY = "123456";
     /** 保存当前加密密钥的 SharedPreferences 名称。 */
     public static final String PREFS_NAME = "myPrefs";
-    /** 保存当前加密密钥的 key。 */
-    public static final String KEY_TOKEN_ENC = "token_enc_key";
-    /** 密钥轮换进行中的新密钥（中继密钥）：文件替换过程中读取可回退到它，避免进程被杀造成文件不可读。 */
-    public static final String KEY_TOKEN_ENC_NEXT = "token_enc_key_next";
+    /** 旧版明文密钥字段：仅用于升级迁移，迁移后会从 SharedPreferences 删除。 */
+    private static final String KEY_TOKEN_ENC_LEGACY = "token_enc_key";
+    private static final String KEY_TOKEN_ENC_NEXT_LEGACY = "token_enc_key_next";
+    /** 密钥校验哈希（盐 + PBKDF2，不含密钥明文）。 */
+    public static final String KEY_TOKEN_ENC_VERIFIER = "token_enc_verifier";
+    /** 被设备密钥包装后的加密密钥（不是明文）。 */
+    public static final String KEY_TOKEN_ENC_WRAPPED = "token_enc_wrapped";
+    /** 密钥轮换进行中的新密钥（中继）：校验哈希 + 包装密文。 */
+    public static final String KEY_TOKEN_ENC_NEXT_VERIFIER = "token_enc_next_verifier";
+    public static final String KEY_TOKEN_ENC_NEXT_WRAPPED = "token_enc_next_wrapped";
+    /** 旧版默认密钥：只用于把老数据还原为明文，不再作为默认密钥使用。 */
+    private static final String LEGACY_DEFAULT_KEY = "123456";
     public static String lastError = "";
     public static android.content.Context appContext = null;
     private static final Object CRYPTO_LOCK = new Object();
     private static final java.nio.charset.Charset UTF8 = java.nio.charset.Charset.forName("UTF-8");
+    /** 当前密钥的内存缓存；null 表示未设置密钥（Token 明文保存）。 */
+    private static String cachedKey = null;
+    private static boolean keyCacheLoaded = false;
 
     /**
-     * 初始化：记录上下文，清理临时文件，收尾未完成的密钥轮换，并把遗留的明文 token 文件迁移成密文。
+     * 初始化：记录上下文，清理临时文件，迁移旧版明文密钥/默认密钥，收尾未完成的密钥轮换，
+     * 并把遗留的明文 token 文件迁移成密文（仅在已设置密钥时）。
      * 迁移失败不会丢数据（原文件保留，错误记入 lastError）。
      */
     public static void init(android.content.Context c) {
         if (c != null) appContext = c.getApplicationContext();
         synchronized (CRYPTO_LOCK) {
             cleanupTempFiles();
+            migrateKeyStorage();
             finishRotation();
             migrateLegacyFiles();
+        }
+    }
+
+    private static String safeGet(android.content.SharedPreferences sp, String key, String def) {
+        if (sp == null) return def;
+        try {
+            String v = sp.getString(key, def);
+            return v == null ? def : v;
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    private static boolean removePrefs(android.content.SharedPreferences sp, String... keys) {
+        if (sp == null || keys == null) return false;
+        try {
+            android.content.SharedPreferences.Editor ed = sp.edit();
+            for (int i = 0; i < keys.length; i++) if (keys[i] != null) ed.remove(keys[i]);
+            return ed.commit();
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
     private static String nextKey() {
         android.content.SharedPreferences sp = prefs();
         if (sp == null) return "";
-        try {
-            String k = sp.getString(KEY_TOKEN_ENC_NEXT, "");
-            return k == null ? "" : k;
-        } catch (Throwable t) {
-            return "";
+        // 旧版轮换中断留下的明文中继密钥：先尝试包装迁移，迁移失败也仍可用它读取
+        String legacyNext = safeGet(sp, KEY_TOKEN_ENC_NEXT_LEGACY, "").trim();
+        if (!legacyNext.isEmpty()) {
+            String migrated = safeGet(sp, KEY_TOKEN_ENC_NEXT_WRAPPED, "");
+            if (migrated.isEmpty()) {
+                try {
+                    String w = TokenKeyVault.wrap(appContext, legacyNext);
+                    String v = TokenCrypto.makeVerifier(legacyNext);
+                    boolean saved = sp.edit().putString(KEY_TOKEN_ENC_NEXT_VERIFIER, v)
+                            .putString(KEY_TOKEN_ENC_NEXT_WRAPPED, w).commit();
+                    if (saved) removePrefs(sp, KEY_TOKEN_ENC_NEXT_LEGACY);
+                } catch (Throwable ignored) {}
+            }
+            // 无论迁移是否成功，本次先用它解密，避免旧版中断轮换的文件不可读
+            return legacyNext;
         }
+        String verifier = safeGet(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, "");
+        String wrapped = safeGet(sp, KEY_TOKEN_ENC_NEXT_WRAPPED, "");
+        if (verifier.isEmpty() || wrapped.isEmpty()) return "";
+        String key = TokenKeyVault.unwrap(appContext, wrapped);
+        if (key == null || !TokenCrypto.verifyKey(key, verifier)) return "";
+        return key;
+    }
+
+    private static boolean hasNextKeyPrefs() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return false;
+        return !safeGet(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, "").isEmpty()
+                || !safeGet(sp, KEY_TOKEN_ENC_NEXT_WRAPPED, "").isEmpty()
+                || !safeGet(sp, KEY_TOKEN_ENC_NEXT_LEGACY, "").isEmpty();
     }
 
     /** 尽量用当前密钥解密，失败再试轮换中的中继密钥；都不行返回 null。 */
     private static String decryptAny(String raw) {
         String cur = getEncryptionKey();
-        String plain = TokenCrypto.decrypt(raw, cur);
-        if (plain != null) return plain;
+        if (cur != null) {
+            String plain = TokenCrypto.decrypt(raw, cur);
+            if (plain != null) return plain;
+        }
         String next = nextKey();
         if (!next.isEmpty() && !next.equals(cur)) return TokenCrypto.decrypt(raw, next);
         return null;
+    }
+
+    /**
+     * 升级迁移：
+     * 1) 旧版把密钥明文写在 SharedPreferences（token_enc_key），改成「校验哈希 + 设备包装密文」并删除明文；
+     * 2) 旧版未设置密钥时默认用 123456 加密文件，把这类文件还原为明文（取消默认密钥）；
+     * 3) 旧版轮换中的中继密钥同样迁移。
+     */
+    private static void migrateKeyStorage() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return;
+        keyCacheLoaded = false;
+        String legacy = safeGet(sp, KEY_TOKEN_ENC_LEGACY, "");
+        String legacyNext = safeGet(sp, KEY_TOKEN_ENC_NEXT_LEGACY, "");
+        String verifier = safeGet(sp, KEY_TOKEN_ENC_VERIFIER, "");
+        String wrapped = safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "");
+        boolean hasKey = !verifier.isEmpty() && !wrapped.isEmpty();
+        if (!hasKey) {
+            String key = legacy.trim();
+            if (!key.isEmpty()) {
+                if (LEGACY_DEFAULT_KEY.equals(key)) {
+                    decryptDefaultKeyFiles(key);
+                    // 只清理当前密钥记录；中继密钥交给下面单独迁移，避免中断轮换的数据丢失
+                    removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
+                } else {
+                    if (storeKeyPair(sp, key, false)) {
+                        removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
+                    } else {
+                        lastError = "旧密钥迁移失败，已保留原记录";
+                    }
+                }
+            } else {
+                if (!legacy.isEmpty()) removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
+                decryptDefaultKeyFiles(LEGACY_DEFAULT_KEY);
+            }
+        } else if (!legacy.isEmpty()) {
+            // 当前密钥已完成迁移，清掉遗留的明文当前密钥（中继密钥由下面单独迁移）
+            removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
+        }
+
+        String nextVerifier = safeGet(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, "");
+        String nextWrapped = safeGet(sp, KEY_TOKEN_ENC_NEXT_WRAPPED, "");
+        String nk = legacyNext.trim();
+        if (!nk.isEmpty() && (nextVerifier.isEmpty() || nextWrapped.isEmpty())) {
+            if (!nk.isEmpty()) {
+                try {
+                    String w = TokenKeyVault.wrap(appContext, nk);
+                    String v = TokenCrypto.makeVerifier(nk);
+                    boolean saved = sp.edit().putString(KEY_TOKEN_ENC_NEXT_VERIFIER, v)
+                            .putString(KEY_TOKEN_ENC_NEXT_WRAPPED, w)
+                            .commit();
+                    // 只有包装与哈希都成功写入后才删除旧明文字段
+                    if (saved) removePrefs(sp, KEY_TOKEN_ENC_NEXT_LEGACY);
+                } catch (Throwable t) {
+                    lastError = "旧中继密钥迁移失败";
+                }
+            } else {
+                removePrefs(sp, KEY_TOKEN_ENC_NEXT_LEGACY);
+            }
+        }
+        keyCacheLoaded = false;
+    }
+
+    /** 把仍用旧版默认密钥（123456）加密的 token 文件还原为明文；解不开的文件保持原样并记录错误。 */
+    private static void decryptDefaultKeyFiles(String key) {
+        if (key == null || key.isEmpty()) return;
+        java.util.List<File> files = new java.util.ArrayList<File>();
+        collectTokenFiles(files);
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            try {
+                String raw = readRaw(f);
+                if (raw == null || raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
+                String plain = TokenCrypto.decrypt(raw, key);
+                if (plain == null) {
+                    lastError = "发现无法用默认密钥还原的加密文件，已保留: " + f.getName();
+                    continue;
+                }
+                if (!rewriteAtomic(f, plain)) {
+                    lastError = "默认密钥文件还原失败，已保留原文件: " + f.getName();
+                }
+            } catch (Throwable t) {
+                lastError = "默认密钥文件还原失败，已保留原文件: " + f.getName();
+            }
+        }
+    }
+
+    /** 把密钥以「校验哈希 + 设备包装密文」保存；next=true 时写入轮换中继字段。 */
+    private static boolean storeKeyPair(android.content.SharedPreferences sp, String key, boolean next) {
+        if (sp == null || appContext == null || key == null || key.isEmpty()) return false;
+        try {
+            String wrapped = TokenKeyVault.wrap(appContext, key);
+            String verifier = TokenCrypto.makeVerifier(key);
+            android.content.SharedPreferences.Editor ed = sp.edit();
+            if (next) {
+                ed.putString(KEY_TOKEN_ENC_NEXT_VERIFIER, verifier);
+                ed.putString(KEY_TOKEN_ENC_NEXT_WRAPPED, wrapped);
+            } else {
+                ed.putString(KEY_TOKEN_ENC_VERIFIER, verifier);
+                ed.putString(KEY_TOKEN_ENC_WRAPPED, wrapped);
+            }
+            return ed.commit();
+        } catch (Throwable t) {
+            lastError = "保存密钥失败: " + t;
+            return false;
+        }
+    }
+
+    /** 从 SharedPreferences 解出当前密钥，并用保存的哈希校验；未设置/校验失败返回 null。 */
+    private static String loadKey() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null || appContext == null) return null;
+        String verifier = safeGet(sp, KEY_TOKEN_ENC_VERIFIER, "");
+        String wrapped = safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "");
+        if (verifier.isEmpty() || wrapped.isEmpty()) return null;
+        String key = TokenKeyVault.unwrap(appContext, wrapped);
+        if (key == null || !TokenCrypto.verifyKey(key, verifier)) {
+            lastError = "密钥校验失败，无法解开已保存的密钥";
+            return null;
+        }
+        return key;
     }
 
     /**
@@ -67,8 +246,17 @@ public class TokenStore {
     private static void finishRotation() {
         String cur = getEncryptionKey();
         String next = nextKey();
-        if (next.isEmpty() || next.equals(cur)) {
-            if (!next.isEmpty()) clearNextKey();
+        if (next.isEmpty()) {
+            // 没有中继密钥，或中继密钥解不开：只有确实不存在中继记录时才清理
+            if (hasNextKeyPrefs()) {
+                lastError = "上次密钥轮换的中继密钥无法解开，已保留记录";
+            } else {
+                clearNextKey();
+            }
+            return;
+        }
+        if (next.equals(cur)) {
+            clearNextKey();
             return;
         }
         java.util.List<File> files = new java.util.ArrayList<File>();
@@ -81,7 +269,7 @@ public class TokenStore {
                 if (raw == null) { allOk = false; continue; }
                 if (raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
                 if (TokenCrypto.decrypt(raw, next) != null) continue;
-                if (TokenCrypto.decrypt(raw, cur) != null) continue;
+                if (cur != null && TokenCrypto.decrypt(raw, cur) != null) continue;
                 allOk = false;
             } catch (Throwable t) {
                 allOk = false;
@@ -94,7 +282,7 @@ public class TokenStore {
                     String raw = readRaw(f);
                     if (raw == null || raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
                     if (TokenCrypto.decrypt(raw, next) != null) continue;
-                    String plain = TokenCrypto.decrypt(raw, cur);
+                    String plain = cur == null ? null : TokenCrypto.decrypt(raw, cur);
                     if (plain == null) { allOk = false; continue; }
                     if (!rewriteAtomic(f, TokenCrypto.encrypt(plain, next))) allOk = false;
                 } catch (Throwable t) {
@@ -106,11 +294,21 @@ public class TokenStore {
             android.content.SharedPreferences sp = prefs();
             if (sp != null) {
                 try {
-                    boolean saved = sp.edit().putString(KEY_TOKEN_ENC, next).remove(KEY_TOKEN_ENC_NEXT).commit();
+                    String v = safeGet(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, "");
+                    String w = safeGet(sp, KEY_TOKEN_ENC_NEXT_WRAPPED, "");
+                    boolean saved = sp.edit()
+                            .putString(KEY_TOKEN_ENC_VERIFIER, v)
+                            .putString(KEY_TOKEN_ENC_WRAPPED, w)
+                            .remove(KEY_TOKEN_ENC_NEXT_VERIFIER)
+                            .remove(KEY_TOKEN_ENC_NEXT_WRAPPED)
+                            .remove(KEY_TOKEN_ENC_LEGACY)
+                            .remove(KEY_TOKEN_ENC_NEXT_LEGACY)
+                            .commit();
                     if (!saved) {
                         lastError = "上次密钥轮换已重加密文件，但保存新密钥失败";
                     }
                 } catch (Throwable ignored) {}
+                keyCacheLoaded = false;
             }
         } else {
             lastError = "上次密钥轮换未完成，已保留中继密钥以便继续读取: " + lastError;
@@ -143,7 +341,7 @@ public class TokenStore {
         } catch (Throwable ignored) {}
     }
 
-    // ===== Token 加密密钥（应用内自定义）=====
+    // ===== Token 加密密钥（应用内自定义，密钥不以明文保存）=====
 
     private static android.content.SharedPreferences prefs() {
         if (appContext == null) return null;
@@ -154,27 +352,47 @@ public class TokenStore {
         }
     }
 
-    /** 当前生效的加密密钥；未设置或读不到时返回默认密钥 123456。 */
+    /** 当前生效的加密密钥；未设置时返回 null（Token 以明文保存）。 */
     public static String getEncryptionKey() {
-        android.content.SharedPreferences sp = prefs();
-        if (sp == null) return DEFAULT_KEY;
-        try {
-            String k = sp.getString(KEY_TOKEN_ENC, DEFAULT_KEY);
-            if (k == null || k.trim().isEmpty()) return DEFAULT_KEY;
+        synchronized (CRYPTO_LOCK) {
+            if (keyCacheLoaded) return cachedKey;
+            String k = loadKey();
+            if (k != null || !hasEncryptionKey()) {
+                // 未设置密钥，或成功解开：缓存结果
+                cachedKey = k;
+                keyCacheLoaded = true;
+            } else {
+                // 已配置但本次解包/校验失败：不缓存失败，下次重试
+                cachedKey = null;
+                keyCacheLoaded = false;
+            }
             return k;
-        } catch (Throwable t) {
-            return DEFAULT_KEY;
         }
     }
 
-    /** 当前是否仍在使用默认密钥。 */
-    public static boolean isDefaultKey() {
-        return DEFAULT_KEY.equals(getEncryptionKey());
+    /** 当前是否已设置 Token 加密密钥。 */
+    public static boolean hasEncryptionKey() {
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return false;
+        return !safeGet(sp, KEY_TOKEN_ENC_VERIFIER, "").isEmpty()
+                && !safeGet(sp, KEY_TOKEN_ENC_WRAPPED, "").isEmpty();
+    }
+
+    /** 校验用户输入的密钥是否与保存的校验哈希匹配（纯计算，不读写文件）。 */
+    public static boolean verifyEncryptionKey(String candidate) {
+        if (candidate == null) return false;
+        String c = candidate.trim();
+        if (c.isEmpty()) return false;
+        android.content.SharedPreferences sp = prefs();
+        if (sp == null) return false;
+        String verifier = safeGet(sp, KEY_TOKEN_ENC_VERIFIER, "");
+        if (verifier.isEmpty()) return false;
+        return TokenCrypto.verifyKey(c, verifier);
     }
 
     /**
      * 设置新的加密密钥：把 rootDir 下所有 .txt / .txt.bak 与 Download/WEI/数据.txt
-     * 全部重新加密成新密钥的密文，全部成功后才保存新密钥。
+     * 全部重新加密成新密钥的密文，全部成功后才保存新密钥（保存的是校验哈希与设备包装密文，不是明文）。
      *
      * 先完整读一遍并解密全部文件；任何一个无法解密（密钥不匹配）直接中止，
      * 不修改任何文件、不保存新密钥。写入阶段先全部写成临时文件，再逐个原子替换，
@@ -191,8 +409,10 @@ public class TokenStore {
         synchronized (CRYPTO_LOCK) {
             lastError = "";
             final String oldKey = getEncryptionKey();
-            if (key.equals(oldKey)) {
-                // 没有变化，无需重新加密
+            if (oldKey != null && key.equals(oldKey)) {
+                // 没有变化；确保密钥存储格式已迁移
+                android.content.SharedPreferences sp0 = prefs();
+                if (sp0 != null && !hasEncryptionKey()) storeKeyPair(sp0, key, false);
                 return true;
             }
             java.util.List<File> files = new java.util.ArrayList<File>();
@@ -218,7 +438,7 @@ public class TokenStore {
                 if (raw.isEmpty()) {
                     plain = "";
                 } else if (TokenCrypto.isEncrypted(raw)) {
-                    plain = TokenCrypto.decrypt(raw, oldKey);
+                    plain = oldKey == null ? null : TokenCrypto.decrypt(raw, oldKey);
                     if (plain == null) {
                         // 若上一次轮换被中断，文件可能已是中继密钥的密文，回退试一次
                         String next = nextKey();
@@ -255,28 +475,20 @@ public class TokenStore {
                     lastError = "写入临时文件失败，已中止: " + files.get(i).getName() + " (" + e.getMessage() + ")";
                 }
                 if (!ok) {
-                    for (int k = 0; k < tmps.size(); k++) {
-                        try { tmps.get(k).delete(); } catch (Throwable ignored) {}
-                    }
+                    deleteQuietly(tmps);
                     return false;
                 }
                 tmps.add(tmp);
             }
 
-            // 轮换前先登记中继密钥（新密钥）：万一进程在替换途中被杀，读取时可回退到它，文件不会变成不可读
+            // 轮换前先登记中继密钥（新密钥的哈希 + 包装密文）：万一进程在替换途中被杀，读取时可回退到它
             android.content.SharedPreferences sp = prefs();
             if (sp == null) {
                 deleteQuietly(tmps);
                 lastError = "无法保存密钥状态（上下文未初始化）";
                 return false;
             }
-            boolean nextSaved;
-            try {
-                nextSaved = sp.edit().putString(KEY_TOKEN_ENC_NEXT, key).commit();
-            } catch (Throwable t) {
-                nextSaved = false;
-            }
-            if (!nextSaved) {
+            if (!storeKeyPair(sp, key, true)) {
                 deleteQuietly(tmps);
                 lastError = "无法登记中继密钥，已中止";
                 return false;
@@ -303,21 +515,137 @@ public class TokenStore {
                 replaced++;
             }
 
-            // 全部替换成功后才保存新密钥
-            boolean saved;
-            try {
-                saved = sp.edit().putString(KEY_TOKEN_ENC, key).commit();
-            } catch (Throwable t) {
-                saved = false;
-            }
-            if (!saved) {
+            // 全部替换成功后才保存新密钥（哈希 + 包装密文）
+            if (!storeKeyPair(sp, key, false)) {
                 lastError = "保存新密钥失败，已回滚文件";
                 boolean rolledBack = rollback(files, oldBytes, files.size());
                 if (rolledBack) clearNextKey();
                 return false;
             }
-            // 文件、备份都是新密钥的密文，收尾清掉中继记录
-            try { sp.edit().remove(KEY_TOKEN_ENC_NEXT).commit(); } catch (Throwable ignored) {}
+            // 文件、备份都是新密钥的密文，收尾清掉中继记录与旧明文
+            removePrefs(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, KEY_TOKEN_ENC_NEXT_WRAPPED,
+                    KEY_TOKEN_ENC_LEGACY, KEY_TOKEN_ENC_NEXT_LEGACY);
+            keyCacheLoaded = true;
+            cachedKey = key;
+            return true;
+        }
+    }
+
+    /**
+     * 清除 Token 密钥：把所有已加密的 Token 与 .bak 解密为明文后，删除密钥记录。
+     * 任何文件解密失败都会中止，不修改任何文件、不删除密钥。
+     */
+    public static boolean clearEncryptionKey() {
+        synchronized (CRYPTO_LOCK) {
+            lastError = "";
+            final String oldKey = getEncryptionKey();
+            if (oldKey == null && !hasEncryptionKey() && !hasNextKeyPrefs()) {
+                // 没有可用密钥时，必须先确认磁盘上没有遗留密文文件，再删除密钥记录
+                java.util.List<File> check = new java.util.ArrayList<File>();
+                collectTokenFiles(check);
+                for (int i = 0; i < check.size(); i++) {
+                    try {
+                        String raw = readRaw(check.get(i));
+                        if (raw != null && raw.length() > 0 && TokenCrypto.isEncrypted(raw)) {
+                            lastError = "发现无法解密的密文文件，已保留密钥记录: " + check.get(i).getName();
+                            return false;
+                        }
+                    } catch (Throwable t) {
+                        lastError = "检查文件失败，已保留密钥记录: " + check.get(i).getName();
+                        return false;
+                    }
+                }
+                removePrefs(prefs(), KEY_TOKEN_ENC_VERIFIER, KEY_TOKEN_ENC_WRAPPED,
+                        KEY_TOKEN_ENC_NEXT_VERIFIER, KEY_TOKEN_ENC_NEXT_WRAPPED,
+                        KEY_TOKEN_ENC_LEGACY, KEY_TOKEN_ENC_NEXT_LEGACY);
+                keyCacheLoaded = true;
+                cachedKey = null;
+                return true;
+            }
+            java.util.List<File> files = new java.util.ArrayList<File>();
+            collectTokenFiles(files);
+            java.util.List<byte[]> oldBytes = new java.util.ArrayList<byte[]>();
+            java.util.List<String> newContents = new java.util.ArrayList<String>();
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                String raw;
+                try {
+                    raw = readRaw(f);
+                } catch (Exception e) {
+                    lastError = "读取失败，已中止: " + f.getName();
+                    return false;
+                }
+                if (raw == null) {
+                    lastError = "读取失败，已中止: " + f.getName();
+                    return false;
+                }
+                String plain;
+                if (raw.isEmpty()) {
+                    plain = "";
+                } else if (TokenCrypto.isEncrypted(raw)) {
+                    plain = oldKey == null ? null : TokenCrypto.decrypt(raw, oldKey);
+                    if (plain == null) {
+                        String next = nextKey();
+                        if (!next.isEmpty() && !next.equals(oldKey)) plain = TokenCrypto.decrypt(raw, next);
+                    }
+                    if (plain == null && !hasEncryptionKey()) {
+                        // 兼容旧版默认密钥 123456 加密的遗留文件
+                        plain = TokenCrypto.decrypt(raw, LEGACY_DEFAULT_KEY);
+                    }
+                    if (plain == null) {
+                        lastError = "无法解密，已中止（未修改任何文件）: " + f.getName();
+                        return false;
+                    }
+                } else {
+                    plain = raw;
+                }
+                oldBytes.add(raw.getBytes(UTF8));
+                newContents.add(plain);
+            }
+            java.util.List<File> tmps = new java.util.ArrayList<File>();
+            for (int i = 0; i < files.size(); i++) {
+                File tmp = new File(files.get(i).getAbsolutePath() + ".reenc");
+                boolean ok = false;
+                try {
+                    writeText(tmp, newContents.get(i));
+                    ok = true;
+                } catch (Exception e) {
+                    lastError = "写入临时文件失败，已中止: " + files.get(i).getName() + " (" + e.getMessage() + ")";
+                }
+                if (!ok) {
+                    deleteQuietly(tmps);
+                    return false;
+                }
+                tmps.add(tmp);
+            }
+            int replaced = 0;
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                File tmp = tmps.get(i);
+                boolean ok = false;
+                try { if (tmp.renameTo(f)) ok = true; } catch (Throwable ignored) {}
+                if (!ok) {
+                    lastError = "替换失败: " + f.getName();
+                    for (int k = i; k < tmps.size(); k++) {
+                        try { tmps.get(k).delete(); } catch (Throwable ignored) {}
+                    }
+                    boolean rolledBack = rollback(files, oldBytes, replaced);
+                    if (!rolledBack) lastError = lastError + "（回滚未完全成功，请勿继续操作）";
+                    return false;
+                }
+                replaced++;
+            }
+            boolean removed = removePrefs(prefs(), KEY_TOKEN_ENC_VERIFIER, KEY_TOKEN_ENC_WRAPPED,
+                    KEY_TOKEN_ENC_NEXT_VERIFIER, KEY_TOKEN_ENC_NEXT_WRAPPED,
+                    KEY_TOKEN_ENC_LEGACY, KEY_TOKEN_ENC_NEXT_LEGACY);
+            if (!removed) {
+                // 文件已解密，但密钥记录未删掉：下次启动会被重新加密，明确报错让用户重试
+                lastError = "文件已解密，但删除密钥记录失败，请重试";
+                keyCacheLoaded = false;
+                return false;
+            }
+            keyCacheLoaded = true;
+            cachedKey = null;
             return true;
         }
     }
@@ -327,7 +655,8 @@ public class TokenStore {
         boolean ok = true;
         for (int i = 0; i < count && i < files.size(); i++) {
             try {
-                writeText(files.get(i), new String(oldBytes.get(i), UTF8));
+                // 回滚同样走「写临时文件 + rename」，避免回滚途中进程被杀留下半写文件
+                if (!rewriteAtomic(files.get(i), new String(oldBytes.get(i), UTF8))) ok = false;
             } catch (Throwable t) {
                 ok = false;
             }
@@ -344,7 +673,7 @@ public class TokenStore {
     private static void clearNextKey() {
         android.content.SharedPreferences sp = prefs();
         if (sp == null) return;
-        try { sp.edit().remove(KEY_TOKEN_ENC_NEXT).commit(); } catch (Throwable ignored) {}
+        removePrefs(sp, KEY_TOKEN_ENC_NEXT_VERIFIER, KEY_TOKEN_ENC_NEXT_WRAPPED, KEY_TOKEN_ENC_NEXT_LEGACY);
     }
 
     /** 收集所有 token 文件：rootDir 下 .txt 与 .txt.bak，以及 Download/WEI/数据.txt。 */
@@ -376,6 +705,8 @@ public class TokenStore {
     /** 把仍为明文的旧 token 文件迁移为当前密钥的密文（只处理能成功读写的文件，失败保留原文件）。 */
     private static void migrateLegacyFiles() {
         synchronized (CRYPTO_LOCK) {
+            // 未设置密钥时 Token 按明文保存，不做迁移
+            if (!hasEncryptionKey() || getEncryptionKey() == null) return;
             java.util.List<File> files = new java.util.ArrayList<File>();
             collectTokenFiles(files);
             for (int i = 0; i < files.size(); i++) {
@@ -393,7 +724,9 @@ public class TokenStore {
     /** 调用方保证只读不覆盖：迁移只在本文件内容仍与读取时相同时才替换。 */
     private static void encryptLegacyInPlace(File f, String raw) {
         try {
-            String enc = TokenCrypto.encrypt(raw, getEncryptionKey());
+            String key = getEncryptionKey();
+            if (key == null) return;
+            String enc = TokenCrypto.encrypt(raw, key);
             synchronized (CRYPTO_LOCK) {
                 // 再次确认文件未被其他线程改写，避免用旧内容覆盖新内容
                 String now = readRaw(f);
@@ -580,11 +913,25 @@ public class TokenStore {
   else if (_rs.endsWith("|capture")) _rs = _rs.substring(0, _rs.length() - 8);
   else if (_rs.endsWith("%7Clogin")) _rs = _rs.substring(0, _rs.length() - 8);
   else if (_rs.endsWith("|login")) _rs = _rs.substring(0, _rs.length() - 6);
-  else if (_rs.endsWith("%7Chang_up")) _rs = _rs.substring(0, _rs.length() - 9);
+  else if (_rs.endsWith("%7Chang_up")) _rs = _rs.substring(0, _rs.length() - 10);
   else if (_rs.endsWith("|hang_up")) _rs = _rs.substring(0, _rs.length() - 8);
   else break;
  }
  rawSafe = _rs; { String _n = cleanNote(note); if (_n.length() > 0) sb.append(_n).append(" "); } sb.append(time).append((char) 124).append(game).append((char) 124).append(rawSafe).append((char) 124).append(mode); return sb.toString(); }
+
+    /**
+     * 生成可复制、可再次导入的存档行（与写入文件的格式一致，备注不会丢失）。
+     * 复制账号时使用它，粘贴回导入/手动添加即可还原备注。
+     */
+    public static String copyableLine(Entry e) {
+        if (e == null) return "";
+        String note = cleanNote(e.note);
+        String time = e.time == null ? "" : e.time;
+        String appid = appidCol(e.appid, e.game, e.raw);
+        String raw = e.raw == null ? "" : e.raw.replace("|", "%7C");
+        String mode = e.mode == null ? "" : e.mode;
+        return joinLine(note, time, appid, raw, mode);
+    }
 
                                 private static java.util.Set<String> knownGameCache = null;
     private static long knownGameCacheAt = 0;
@@ -1169,7 +1516,12 @@ private static boolean isExplicitToken(String p) {
                     if (bn == null || !bn.toLowerCase().endsWith(".txt.bak")) continue;
                     String base = bn.substring(0, bn.length() - 4);
                     File origin = new File(dir, base);
-                    if (!origin.exists()) { try { b.delete(); n++; } catch (Throwable t5) {} }
+                    if (!origin.exists()) {
+                        // 主文件丢失但 .bak 还在：优先恢复，绝不直接删除唯一副本
+                        try {
+                            if (b.renameTo(origin)) n++;
+                        } catch (Throwable t5) {}
+                    }
                 }
             }
         } catch (Throwable t) {}
@@ -1321,10 +1673,15 @@ private static boolean isExplicitToken(String p) {
                     n++;
                 }
             }
-            // 导出的汇总文件同样加密保存，其他应用无法直接读取明文
-            String enc = TokenCrypto.encrypt(sb.toString(), getEncryptionKey());
+            // 已设置密钥时导出文件同样加密保存；未设置密钥时按明文保存
+            String key = getEncryptionKey();
+            if (key == null && hasEncryptionKey()) {
+                lastError = "密钥校验失败，无法导出";
+                return 0;
+            }
+            String data = key == null ? sb.toString() : TokenCrypto.encrypt(sb.toString(), key);
             File tmp = new File(outFile.getAbsolutePath() + ".tmp");
-            writeText(tmp, enc);
+            writeText(tmp, data);
             if (!tmp.renameTo(outFile)) {
                 tmp.delete();
                 lastError = "导出写入失败: rename";
@@ -1350,7 +1707,11 @@ private static boolean isExplicitToken(String p) {
             String content = readStream(is);
             // 兼容加密文件与旧的明文文件
             if (TokenCrypto.isEncrypted(content)) {
-                String plain = TokenCrypto.decrypt(content, getEncryptionKey());
+                String plain = decryptAny(content);
+                if (plain == null && !hasEncryptionKey()) {
+                    // 兼容旧版默认密钥 123456 导出的文件（仅用于读取导入，不恢复为默认写入密钥）
+                    plain = TokenCrypto.decrypt(content, LEGACY_DEFAULT_KEY);
+                }
                 if (plain == null) { lastError = "文件已加密，但当前密钥无法解密"; return res; }
                 content = plain;
             }
@@ -1518,12 +1879,15 @@ private static boolean isExplicitToken(String p) {
         if (TokenCrypto.isEncrypted(raw)) {
             String plain = decryptAny(raw);
             if (plain == null) {
-                lastError = "密钥不匹配，无法解密: " + f.getName();
+                lastError = hasEncryptionKey()
+                        ? ("密钥不匹配，无法解密: " + f.getName())
+                        : ("Token 文件已加密，但未设置密钥: " + f.getName());
                 return null;
             }
             return plain;
         }
-        encryptLegacyInPlace(f, raw);
+        // 只有已设置密钥时才把明文迁移成密文；未设置密钥时保持明文
+        if (hasEncryptionKey()) encryptLegacyInPlace(f, raw);
         return raw;
     }
 
@@ -1550,57 +1914,80 @@ private static boolean isExplicitToken(String p) {
     }
 
     /**
-     * 原子写入 token 文件：整个文件内容先用当前密钥加密再落盘（.tmp 也是密文）。
+     * 原子写入 token 文件：已设置密钥时整个文件先用当前密钥加密再落盘（.tmp 也是密文）；
+     * 未设置密钥时按明文保存。
      *
-     * 旧文件在 rename 为 .bak 前保证已是密文：原本就是密文则直接挪作 .bak；
-     * 若是遗留明文，则先把旧内容加密后写入 .bak，再替换。任何一步失败都保留/恢复原文件。
+     * 旧文件在 rename 为 .bak 前保证与当前保存方式一致：原本就是密文则直接挪作 .bak；
+     * 若是遗留明文且已设置密钥，则先把旧内容加密后写入 .bak，再替换。任何一步失败都保留/恢复原文件。
      */
     private static boolean writeLinesAtomic(File f, java.util.List<String> lines) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            if (lines != null) {
-                for (int i = 0; i < lines.size(); i++) {
-                    String ln = lines.get(i);
-                    if (ln == null) ln = "";
-                    sb.append(ln).append((char) 10);
-                }
-            }
-            String plain = sb.toString();
-            String enc = TokenCrypto.encrypt(plain, getEncryptionKey());
+        // 与密钥轮换/清除互斥，避免用旧密钥密文覆盖新密钥写入的文件
+        synchronized (CRYPTO_LOCK) {
             File tmp = new File(f.getAbsolutePath() + ".tmp");
-            writeText(tmp, enc);
-            if (!plain.isEmpty() && tmp.length() == 0) { tmp.delete(); return false; }
             File bak = new File(f.getAbsolutePath() + ".bak");
-            if (f.exists()) {
-                String oldRaw = readRaw(f);
-                if (oldRaw == null) { tmp.delete(); return false; }
-                if (bak.exists() && !bak.delete()) { /* 尽量继续，下面 rename 失败再处理 */ }
-                if (oldRaw.length() == 0) {
-                    if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法删除空旧文件"; return false; }
-                } else if (TokenCrypto.isEncrypted(oldRaw)) {
-                    // 旧文件已是密文：直接改名作备份，备份同样是密文
-                    if (!f.renameTo(bak)) {
-                        // 退路：把旧密文写进 .bak 后删除旧文件
-                        writeText(bak, oldRaw);
-                        if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法替换旧文件"; return false; }
+            try {
+                StringBuilder sb = new StringBuilder();
+                if (lines != null) {
+                    for (int i = 0; i < lines.size(); i++) {
+                        String ln = lines.get(i);
+                        if (ln == null) ln = "";
+                        sb.append(ln).append((char) 10);
                     }
-                } else {
-                    // 旧文件是明文：加密后再作为 .bak，绝不把明文留在磁盘上
-                    String bakEnc = TokenCrypto.encrypt(oldRaw, getEncryptionKey());
-                    writeText(bak, bakEnc);
-                    if (!f.delete()) { tmp.delete(); lastError = "write fail: 无法替换旧文件"; return false; }
                 }
-            }
-            if (!tmp.renameTo(f)) {
-                if (bak.exists()) bak.renameTo(f);
-                tmp.delete();
-                lastError = "write fail: rename";
+                String plain = sb.toString();
+                String key = getEncryptionKey();
+                if (key == null && hasEncryptionKey()) {
+                    // 已设置密钥但密钥解不开：绝不能回退成明文写入
+                    lastError = "write fail: 密钥校验失败，无法写入: " + f.getName();
+                    return false;
+                }
+                // 先读取并校验旧文件，再决定写入方式；拒绝写入时不触碰旧 .bak
+                String oldRaw = "";
+                if (f.exists()) {
+                    oldRaw = readRaw(f);
+                    if (oldRaw == null) { lastError = "write fail: 读取旧文件失败: " + f.getName(); return false; }
+                    if (oldRaw.length() > 0 && TokenCrypto.isEncrypted(oldRaw) && key == null) {
+                        lastError = "write fail: 文件已加密但未设置密钥，拒绝写入: " + f.getName();
+                        return false;
+                    }
+                }
+                boolean encrypted = key != null;
+                String data = encrypted ? TokenCrypto.encrypt(plain, key) : plain;
+                writeText(tmp, data);
+                if (!plain.isEmpty() && tmp.length() == 0) { tmp.delete(); return false; }
+
+                // 旧文件存在且非空：先写新的 .bak 临时文件，成功后再替换旧备份
+                if (f.exists() && oldRaw.length() > 0) {
+                    String bakData = TokenCrypto.isEncrypted(oldRaw)
+                            ? oldRaw
+                            : (encrypted ? TokenCrypto.encrypt(oldRaw, key) : oldRaw);
+                    File bakTmp = new File(bak.getAbsolutePath() + ".tmp");
+                    writeText(bakTmp, bakData);
+                    if (bak.exists() && !bak.delete()) { /* 继续尝试 rename */ }
+                    if (!bakTmp.renameTo(bak)) {
+                        bakTmp.delete();
+                        tmp.delete();
+                        lastError = "write fail: 备份写入失败: " + f.getName();
+                        return false;
+                    }
+                }
+                if (f.exists() && !f.delete()) {
+                    tmp.delete();
+                    lastError = "write fail: 无法替换旧文件";
+                    return false;
+                }
+                if (!tmp.renameTo(f)) {
+                    if (bak.exists()) bak.renameTo(f);
+                    tmp.delete();
+                    lastError = "write fail: rename";
+                    return false;
+                }
+                return true;
+            } catch (Exception e) {
+                lastError = "write fail: " + e.getMessage();
+                try { tmp.delete(); } catch (Throwable ignored) {}
                 return false;
             }
-            return true;
-        } catch (Exception e) {
-            lastError = "write fail: " + e.getMessage();
-            return false;
         }
     }
 

@@ -135,9 +135,30 @@
                     android:layout_marginBottom="10dp">
                     <Button
                         android:id="@+id/btn_view_token"
-                        android:layout_width="match_parent"
+                        android:layout_width="0dp"
                         android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="4dp"
                         android:text="查看 Token"
+                        android:textSize="12sp"
+                        android:textColor="@color/text_primary"
+                        android:background="@drawable/glass_card"
+                        android:tag="glass"
+                        android:textAllCaps="false"
+                        android:stateListAnimator="@null"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:paddingLeft="8dp"
+                        android:paddingRight="8dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp" />
+                    <Button
+                        android:id="@+id/btn_copy_token"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp"
+                        android:text="复制 Token"
                         android:textSize="12sp"
                         android:textColor="@color/text_primary"
                         android:background="@drawable/glass_card"
@@ -237,51 +258,22 @@
                         android:minHeight="0dp" />
                 </LinearLayout>
 
-                <!-- 镜像/本地 AppID：二选一，不能同时开启 -->
-                <LinearLayout
+                <!-- 本地/镜像 AppID 来源切换：点击在两者之间切换 -->
+                <Button
+                    android:id="@+id/btn_appid_source"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:layout_marginBottom="10dp">
-                    <Button
-                        android:id="@+id/btn_mirror_appid"
-                        android:layout_width="0dp"
-                        android:layout_height="50dp"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="4dp"
-                        android:text="镜像AppID: 开启"
-                        android:textSize="11sp"
-                        android:textColor="@color/text_primary"
-                        android:background="@drawable/glass_card"
-                        android:tag="glass"
-                        android:textAllCaps="false"
-                        android:stateListAnimator="@null"
-                        android:gravity="center"
-                        android:maxLines="2"
-                        android:paddingLeft="6dp"
-                        android:paddingRight="6dp"
-                        android:minWidth="0dp"
-                        android:minHeight="0dp" />
-                    <Button
-                        android:id="@+id/btn_local_appid"
-                        android:layout_width="0dp"
-                        android:layout_height="50dp"
-                        android:layout_weight="1"
-                        android:layout_marginStart="4dp"
-                        android:text="本地AppID: 关闭"
-                        android:textSize="11sp"
-                        android:textColor="@color/text_primary"
-                        android:background="@drawable/glass_card"
-                        android:tag="glass"
-                        android:textAllCaps="false"
-                        android:stateListAnimator="@null"
-                        android:gravity="center"
-                        android:maxLines="2"
-                        android:paddingLeft="6dp"
-                        android:paddingRight="6dp"
-                        android:minWidth="0dp"
-                        android:minHeight="0dp" />
-                </LinearLayout>
+                    android:layout_height="50dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="appid:镜像"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary"
+                    android:background="@drawable/glass_card"
+                    android:tag="glass"
+                    android:textAllCaps="false"
+                    android:stateListAnimator="@null"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"

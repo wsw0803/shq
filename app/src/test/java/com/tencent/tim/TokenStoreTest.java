@@ -212,6 +212,44 @@ public class TokenStoreTest {
         assertEquals("压缩 空格", TokenStore.cleanNote(" 压缩   空格  "));
     }
 
+    // ---- 可复制存档行（copyableLine）----
+
+    @Test public void copyableLineKeepsNoteAndRoundTrips() {
+        TokenStore.Entry e = TokenStore.parseLine("我的备注 2026-11-13 12:34:56|" + APPID + "|" + PARAMS + "|capture", "王者");
+        assertFields(e);
+        assertEquals("我的备注", e.note);
+        String line = TokenStore.copyableLine(e);
+        assertNotNull(line);
+        assertTrue("可复制行必须包含备注", line.contains("我的备注"));
+        TokenStore.Entry back = TokenStore.parseLine(line, "");
+        assertNotNull(back);
+        assertFields(back);
+        assertEquals("备注往返后不能丢", "我的备注", back.note);
+        assertEquals(e.accessToken, back.accessToken);
+        assertEquals(e.openid, back.openid);
+        assertEquals(e.payToken, back.payToken);
+        assertEquals(e.expiresIn, back.expiresIn);
+        assertEquals(e.raw, back.raw);
+        assertEquals(APPID, back.appid);
+        assertEquals("capture", back.mode);
+    }
+
+    @Test public void copyableLineWithoutNoteRoundTrips() {
+        TokenStore.Entry e = TokenStore.parseLine("2026-11-13 12:34:56|" + APPID + "|" + PARAMS + "|capture", "王者");
+        assertFields(e);
+        assertEquals("", e.note);
+        String line = TokenStore.copyableLine(e);
+        assertNotNull(line);
+        assertFalse("无备注时行首不能多出空格", line.startsWith(" "));
+        TokenStore.Entry back = TokenStore.parseLine(line, "");
+        assertNotNull(back);
+        assertFields(back);
+        assertEquals("无备注往返后仍为空", "", back.note);
+        assertEquals(e.raw, back.raw);
+        assertEquals(APPID, back.appid);
+        assertEquals("capture", back.mode);
+    }
+
     private static int countChar(String s, char c) {
         int n = 0;
         for (int i = 0; i < s.length(); i++) if (s.charAt(i) == c) n++;
