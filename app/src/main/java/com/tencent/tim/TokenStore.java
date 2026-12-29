@@ -1322,6 +1322,18 @@ private static boolean isExplicitToken(String p) {
         return list;
     }
 
+    /** 按时间倒序排列 Token 列表（最新在前；没有时间的排在最后；时间相同保持原顺序）。 */
+    public static void sortEntriesByTimeDesc(java.util.List<Entry> list) {
+        if (list == null || list.size() < 2) return;
+        java.util.Collections.sort(list, new java.util.Comparator<Entry>() {
+            public int compare(Entry a, Entry b) {
+                String ta = a == null || a.time == null ? "" : a.time;
+                String tb = b == null || b.time == null ? "" : b.time;
+                return tb.compareTo(ta);
+            }
+        });
+    }
+
     public static java.util.List<String[]> cloudGames() {
         java.util.List<String[]> out = new java.util.ArrayList<String[]>();
         java.util.Set<String> seen = new java.util.HashSet<String>();

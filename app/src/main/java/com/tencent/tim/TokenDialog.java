@@ -557,6 +557,8 @@ public class TokenDialog {
                              final boolean twoColumns) {
         box.removeAllViews();
         final List<TokenStore.Entry> list = TokenStore.loadGame(game);
+        // 按时间倒序：最新抓到的/导入的排在最前面
+        TokenStore.sortEntriesByTimeDesc(list);
         tip.setText(game + " · " + list.size() + " 个账号" + (cb == null ? "" : " · 点击即登录"));
         if (list.isEmpty()) {
             return;
