@@ -101,6 +101,7 @@ public class MainActivity extends BaseActivity {
     private Button fakeQrLoginButton;
     private Button floatingSwitchButton;
     private Button mirrorAppidButton;
+    private Button localAppidButton;
     private TextView directoryStatusText;
     private TextView storagePermissionStatusText;
     private TextView tvLog;
@@ -216,7 +217,7 @@ public class MainActivity extends BaseActivity {
             // 主界面 TERMINAL 只保留业务日志：系统/权限/模式这几类噪音不上屏，
             // 终端启动横幅也不再占用最近一行（可直接 return，不追加 tvLog / tvLogLast）。
             if (msg.startsWith("[系统]") || msg.startsWith("[权限]") || msg.startsWith("[模式]")
-                    || msg.contains("WEI终端已启动")) {
+                    || msg.startsWith("[文件]") || msg.contains("WEI终端已启动")) {
                 return;
             }
             String newLog = "› " + msg + "\n";
@@ -282,9 +283,13 @@ public class MainActivity extends BaseActivity {
         }
         mirrorAppidButton = findViewById(R.id.btn_mirror_appid);
         if (mirrorAppidButton != null) {
-            mirrorAppidButton.setOnClickListener(v -> toggleMirrorAppid());
-            updateMirrorAppidButton();
+            mirrorAppidButton.setOnClickListener(v -> selectMirrorAppid());
         }
+        localAppidButton = findViewById(R.id.btn_local_appid);
+        if (localAppidButton != null) {
+            localAppidButton.setOnClickListener(v -> selectLocalAppid());
+        }
+        updateMirrorAppidButton();
         startButton = findViewById(R.id.btn_start);
         hideButton = findViewById(R.id.btn_hide);
         showButton = findViewById(R.id.btn_show);
@@ -1019,18 +1024,56 @@ public class MainActivity extends BaseActivity {
         return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_MIRROR_APPID, true);
     }
 
-    private void updateMirrorAppidButton() {
-        if (mirrorAppidButton == null) return;
-        mirrorAppidButton.setText(isMirrorAppidEnabled() ? "镜像AppID: 开启" : "镜像AppID: 关闭");
+    private boolean isLocalAppidEnabled() {
+        return !isMirrorAppidEnabled();
     }
 
-    private void toggleMirrorAppid() {
-        boolean next = !isMirrorAppidEnabled();
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_MIRROR_APPID, next).apply();
+    private void updateMirrorAppidButton() {
+        boolean mirror = isMirrorAppidEnabled();
+        if (mirrorAppidButton != null) {
+            mirrorAppidButton.setText(mirror ? "镜像AppID: 开启" : "镜像AppID: 关闭");
+        }
+        if (localAppidButton != null) {
+            localAppidButton.setText(mirror ? "本地AppID: 关闭" : "本地AppID: 开启");
+        }
+    }
+
+    /** 镜像AppID 与 本地AppID 二选一：开启镜像时关闭本地。 */
+    private void selectMirrorAppid() {
+        if (isMirrorAppidEnabled()) {
+            Toast.makeText(this, "镜像AppID 已开启", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .putBoolean(KEY_MIRROR_APPID, true).apply();
         updateMirrorAppidButton();
-        addLog("[镜像] 镜像AppID 已" + (next ? "开启" : "关闭"));
-        if (next) {
+        addLog("[镜像] 镜像AppID 已开启（本地AppID 已关闭）");
+        switchGameListSource();
+    }
+
+    /** 镜像AppID 与 本地AppID 二选一：开启本地时关闭镜像。 */
+    private void selectLocalAppid() {
+        if (isLocalAppidEnabled()) {
+            Toast.makeText(this, "本地AppID 已开启", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .putBoolean(KEY_MIRROR_APPID, false).apply();
+        updateMirrorAppidButton();
+        addLog("[镜像] 本地AppID 已开启（镜像AppID 已关闭）");
+        switchGameListSource();
+    }
+
+    /** 切换 AppID 来源：清掉上一模式的缓存后按当前选择重新加载。 */
+    private void switchGameListSource() {
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_SYNCED_DATA).apply();
+        gameList.clear();
+        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
+        if (isMirrorAppidEnabled()) {
+            loadGameList();
             loadGameListFromRepo();
+        } else {
+            loadGameList();
         }
     }
 

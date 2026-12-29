@@ -790,6 +790,100 @@ public class TokenDialog {
         if (!TextUtils.isEmpty(e.mode)) sb.append(" | ").append(e.mode);
         return sb.toString();
     }
+    /** 设置 Token 密钥：外观与「手动添加 Token」一致。 */
+    public static void showKeyDialog(final Context c, final Runnable onDone) {
+        final Dialog d = new Dialog(c);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(c);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(glass(c, 20, true));
+        int p = dp(c, 16);
+        root.setPadding(p, p, p, p);
+
+        TextView title = new TextView(c);
+        title.setText("设置 Token 密钥");
+        title.setTextColor(0xFFF5F7FA);
+        title.setTextSize(16);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, dp(c, 10));
+        root.addView(title);
+
+        TextView hint = new TextView(c);
+        hint.setText("修改后会重新加密所有 Token 和 .bak 备份，请牢记新密钥");
+        hint.setTextColor(0xFF8A9BB8);
+        hint.setTextSize(11);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, 0, 0, dp(c, 12));
+        root.addView(hint);
+
+        final android.widget.EditText et = new android.widget.EditText(c);
+        et.setHint("输入新密钥（默认 123456）");
+        et.setTextColor(0xFFE6EEF8);
+        et.setHintTextColor(0xFF8A9BB8);
+        et.setTextSize(13);
+        et.setSingleLine(true);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
+        et.setBackground(glass(c, 12, false));
+        root.addView(et);
+
+        TextView ok = new TextView(c);
+        ok.setText("保 存");
+        ok.setTextColor(0xFF34D399);
+        ok.setTextSize(14);
+        ok.setGravity(Gravity.CENTER);
+        ok.setPadding(0, dp(c, 16), 0, dp(c, 8));
+        ok.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                final String key = et.getText().toString().trim();
+                if (key.isEmpty()) {
+                    android.widget.Toast.makeText(c, "密钥不能为空", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                new Thread(new Runnable() {
+                    public void run() {
+                        final boolean ok = TokenStore.setEncryptionKey(key);
+                        final String err = TokenStore.lastError;
+                        if (c instanceof android.app.Activity) {
+                            ((android.app.Activity) c).runOnUiThread(new Runnable() {
+                                public void run() {
+                                    d.dismiss();
+                                    android.widget.Toast.makeText(c,
+                                            ok ? "Token 密钥已更新"
+                                                    : ("设置失败: " + (err == null || err.isEmpty() ? "未知错误" : err)),
+                                            android.widget.Toast.LENGTH_LONG).show();
+                                    if (ok && onDone != null) onDone.run();
+                                }
+                            });
+                        }
+                    }
+                }).start();
+            }
+        });
+        root.addView(ok);
+
+        TextView cancel = new TextView(c);
+        cancel.setText("取消");
+        cancel.setTextColor(0xFF8A9BB8);
+        cancel.setTextSize(12);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { d.dismiss(); }
+        });
+        root.addView(cancel);
+
+        d.setContentView(root);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            WindowManager.LayoutParams wp = w.getAttributes();
+            wp.width = (int) (c.getResources().getDisplayMetrics().widthPixels * 0.86f);
+            w.setAttributes(wp);
+        }
+        d.show();
+    }
+
     private static void showAddDialog(final Context c, final Dialog parent) {
         final Dialog d = new Dialog(c);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
