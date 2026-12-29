@@ -631,13 +631,14 @@ public class TokenDialog {
         tk.setPadding(0, dp(c, 4), 0, dp(c, 6));
         info.addView(tk);
 
-        // 不管有没有备注都保留同一行备注位置，保证所有卡片排列一致
+        // 不管有没有备注都保留同一行备注位置：没有备注时直接空一行，不显示“备注: 无”
         TextView nt = new TextView(c);
-        nt.setText("备注: " + (TextUtils.isEmpty(e.note) ? "无" : e.note));
+        nt.setText(TextUtils.isEmpty(e.note) ? "" : ("备注: " + e.note));
         nt.setTextColor(0xFFFBBF24);
         nt.setTextSize(11);
         nt.setSingleLine(true);
         nt.setEllipsize(TextUtils.TruncateAt.END);
+        nt.setMinHeight(dp(c, 18));
         nt.setPadding(0, 0, 0, dp(c, 6));
         info.addView(nt);
         body.addView(info);

@@ -236,7 +236,7 @@ public class Updater {
                     HttpURLConnection c = null;
                     long started = System.currentTimeMillis();
                     try {
-                        c = open(u, 0, 0, 3500, 5000);
+                        c = open(u, 0, 0, 2200, 3000);
                         int code = c.getResponseCode();
                         long t = -1;
                         boolean rg = false;
@@ -265,7 +265,7 @@ public class Updater {
             }).start();
         }
         long firstRangeAt = -1L;
-        long deadline = probeStart + 6000L;
+        long deadline = probeStart + 2600L;
         synchronized (lock) {
             while (pending[0] > 0 && System.currentTimeMillis() < deadline) {
                 int rangeCount = 0;
@@ -274,7 +274,7 @@ public class Updater {
                 }
                 if (rangeCount > 0) {
                     if (firstRangeAt < 0) firstRangeAt = System.currentTimeMillis();
-                    if (rangeCount >= 3 || System.currentTimeMillis() - firstRangeAt >= 700L) break;
+                    if (rangeCount >= 2 || System.currentTimeMillis() - firstRangeAt >= 350L) break;
                 }
                 long wait = Math.min(deadline - System.currentTimeMillis(), 120L);
                 if (wait <= 0) break;
@@ -298,7 +298,7 @@ public class Updater {
         for (ProbeInfo r : best) {
             if (r.range) {
                 anyRange = true;
-                if (job.sources.size() < 4) job.sources.add(r.url);
+                if (job.sources.size() < 1) job.sources.add(r.url);
             }
             if (total < 0) total = r.total;
         }
@@ -412,25 +412,8 @@ public class Updater {
             return single(act, job, bar, tip, src, expectSize, part, out) ? OK : FAIL_DOWNLOAD;
         }
 
-        job.got.set(0);
-        job.lastT = 0;
-        for (int i = 0; i < THREADS; i++) {
-            job.segStart[i] = total * i / THREADS;
-            job.segEnd[i] = total * (i + 1) / THREADS - 1;
-            job.segDone[i] = 0;
-        }
-        if (part.exists() && state.exists()) {
-            long sum = loadState(job, state, 0);
-            if (sum < 0) {
-                part.delete();
-                state.delete();
-            } else {
-                job.got.set(sum);
-            }
-        } else {
-            if (part.exists()) part.delete();
-            if (state.exists()) state.delete();
-        }
+        if (part.exists()) part.delete();
+        if (state.exists()) state.delete();
         try {
             RandomAccessFile raf = new RandomAccessFile(part, "rw");
             if (raf.length() != total) raf.setLength(total);
@@ -440,8 +423,27 @@ public class Updater {
         }
         ui(act, job, bar, tip, true);
 
-        final CountDownLatch latch = new CountDownLatch(THREADS);
+        // 小文件（几 MB 以内）开太多连接/TLS 握手反而慢：按大小自适应线程数
+        int threads = THREADS;
+        if (total < 1024L * 1024L) threads = 4;
+        else if (total < 4L * 1024L * 1024L) threads = 8;
+        // 重新切分分片（按实际线程数）
         for (int i = 0; i < THREADS; i++) {
+            job.segStart[i] = 0;
+            job.segEnd[i] = -1;
+            job.segDone[i] = 0;
+        }
+        for (int i = 0; i < threads; i++) {
+            job.segStart[i] = total * i / threads;
+            job.segEnd[i] = total * (i + 1) / threads - 1;
+            job.segDone[i] = 0;
+        }
+        job.got.set(0);
+        job.lastT = 0;
+        ui(act, job, bar, tip, true);
+        final int workerCount = threads;
+        final CountDownLatch latch = new CountDownLatch(workerCount);
+        for (int i = 0; i < workerCount; i++) {
             final int idx = i;
             new Thread(new Runnable() {
                 public void run() {
@@ -492,7 +494,7 @@ public class Updater {
                 in = c.getInputStream();
                 raf = new RandomAccessFile(part, "rw");
                 raf.seek(pos);
-                byte[] buf = new byte[262144];
+                byte[] buf = new byte[524288];
                 while (job.segDone[idx] < len && !job.aborted.get()) {
                     int n = in.read(buf);
                     if (n <= 0) break;
@@ -533,7 +535,7 @@ public class Updater {
             long len = c.getContentLength();
             in = c.getInputStream();
             fos = new FileOutputStream(part);
-            byte[] buf = new byte[262144];
+            byte[] buf = new byte[524288];
             int n;
             long g = 0;
             while ((n = in.read(buf)) > 0) {
