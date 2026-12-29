@@ -417,14 +417,7 @@ public class TokenDialog {
         }
 
         if (tabs.isEmpty()) {
-            tip.setText("暂无 Token");
-            TextView empty = new TextView(c);
-            empty.setText("还没有保存任何账号\n抓号后会自动生成 WEI/游戏名.txt\n目录: " + TokenStore.rootDir().getAbsolutePath());
-            empty.setTextColor(0xFFB9C6DA);
-            empty.setTextSize(12);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(pad, pad * 2, pad, pad * 2);
-            box.addView(empty);
+            tip.setText("");
         } else {
             fill(c, box, tip, cb, dlg, initial, twoColumns);
         }
@@ -566,13 +559,6 @@ public class TokenDialog {
         final List<TokenStore.Entry> list = TokenStore.loadGame(game);
         tip.setText(game + " · " + list.size() + " 个账号" + (cb == null ? "" : " · 点击即登录"));
         if (list.isEmpty()) {
-            TextView empty = new TextView(c);
-            empty.setText("该游戏暂无账号\n文件: " + TokenStore.gameFile(game).getAbsolutePath());
-            empty.setTextColor(0xFFB9C6DA);
-            empty.setTextSize(12);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(c, 8), dp(c, 40), dp(c, 8), dp(c, 40));
-            box.addView(empty);
             return;
         }
         if (!twoColumns) {
@@ -1267,6 +1253,56 @@ public class TokenDialog {
         showKeyDialogWindow(c, d, keyScroll(c, root));
     }
 
+    /** 手动添加：把（已解密的）文本按行解析并保存到指定游戏，支持一行或多行 Token。 */
+    private static void saveManualTokens(final Context c, final Dialog d, final Dialog parent,
+                                         final String text, final String note, final String game) {
+        String[] lines = text.split("\\r?\\n");
+        int added = 0, dup = 0, fail = 0;
+        String firstNoAppid = null;
+        String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i] == null ? "" : lines[i].trim();
+            if (line.isEmpty()) continue;
+            TokenStore.Entry pe = TokenStore.parseAnyInput(line);
+            if (pe == null || pe.accessToken == null || pe.accessToken.length() < 4) { fail++; continue; }
+            if (pe.accessToken.matches("[0-9]+") || pe.accessToken.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}.*")) { fail++; continue; }
+            String time = (pe.time != null && pe.time.length() > 0) ? pe.time : now;
+            String n = note;
+            if (n.isEmpty() && pe.note != null && !pe.note.trim().isEmpty()) n = pe.note.trim();
+            String aid = pe.appid;
+            if (aid == null || aid.isEmpty()) aid = TokenStore.appidOfGame(game);
+            String rawSafe = pe.raw.replace("|", "%7C");
+            String mode = (pe.mode == null || pe.mode.isEmpty()) ? "capture" : pe.mode;
+            boolean aidOk = aid != null && aid.length() > 0;
+            if (aidOk) { for (int k = 0; k < aid.length(); k++) if (!Character.isDigit(aid.charAt(k))) { aidOk = false; break; } }
+            if (!aidOk) {
+                if (firstNoAppid == null) firstNoAppid = TokenStore.joinLine(n, time, "", rawSafe, mode);
+                continue;
+            }
+            int rc = TokenStore.addEntry(game, TokenStore.joinLine(n, time, aid, rawSafe, mode));
+            if (rc == 1) added++; else if (rc == 0) dup++; else fail++;
+        }
+        if (firstNoAppid != null) {
+            d.dismiss();
+            if (parent != null) parent.dismiss();
+            java.util.List<String> one = new java.util.ArrayList<String>();
+            one.add(firstNoAppid);
+            showChooseGameForTokens(c, one, 0);
+            return;
+        }
+        if (added == 0 && dup == 0 && fail > 0) {
+            toastUi(c, "未识别到有效 token");
+            return;
+        }
+        String msg = "已保存 " + added + " 条到 " + game;
+        if (dup > 0) msg += "，已存在 " + dup + " 条";
+        if (fail > 0) msg += "，失败 " + fail + " 条";
+        toastUi(c, msg);
+        d.dismiss();
+        if (parent != null) parent.dismiss();
+        show(c, game, null);
+    }
+
     private static void showAddDialog(final Context c, final Dialog parent) {
         final Dialog d = new Dialog(c);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1370,35 +1406,31 @@ public class TokenDialog {
         ok.setPadding(0, dp(c, 16), 0, dp(c, 8));
         ok.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                                String txt = et.getText().toString().trim();
-                if (txt.isEmpty()) { android.widget.Toast.makeText(c, "内容为空", android.widget.Toast.LENGTH_SHORT).show(); return; }
-                TokenStore.Entry pe = TokenStore.parseAnyInput(txt);
-                if (pe == null || pe.accessToken == null || pe.accessToken.length() < 4) { android.widget.Toast.makeText(c, "未识别到有效 token", android.widget.Toast.LENGTH_LONG).show(); return; }
-                if (pe.accessToken.matches("[0-9]+") || pe.accessToken.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}.*")) { android.widget.Toast.makeText(c, "未识别到有效 token", android.widget.Toast.LENGTH_LONG).show(); return; }
-                String _now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
-                String time = (pe.time != null && pe.time.length() > 0) ? pe.time : _now;
-                String note = noteEt.getText().toString().trim();
-                // 粘贴「复制本账号」文本时，备注会随文本一起带进来；输入框为空则沿用粘贴文本里的备注
-                if (note.isEmpty() && pe.note != null && !pe.note.trim().isEmpty()) note = pe.note.trim();
-                String game = games[pick[0]];
-                String aid = pe.appid;
-                if (aid == null || aid.isEmpty()) aid = TokenStore.appidOfGame(game);
-                String rawSafe = pe.raw.replace("|", "%7C");
-                String mode = (pe.mode == null || pe.mode.isEmpty()) ? "capture" : pe.mode;
-                boolean aidOk = aid != null && aid.length() > 0;
-                if (aidOk) { for (int _i = 0; _i < aid.length(); _i++) if (!Character.isDigit(aid.charAt(_i))) { aidOk = false; break; } }
-                if (!aidOk) {
-                    d.dismiss();
-                    if (parent != null) parent.dismiss();
-                    java.util.List<String> one = new java.util.ArrayList<String>();
-                    one.add(TokenStore.joinLine(note, time, "", rawSafe, mode));
-                    showChooseGameForTokens(c, one, 0);
+                final String txt = et.getText().toString().trim();
+                if (txt.isEmpty()) { toastUi(c, "内容为空"); return; }
+                final String note = noteEt.getText().toString().trim();
+                final String game = games[pick[0]];
+                // 输入的是加密 Token（SHQENC1:...）时先解密再导入
+                if (TokenCrypto.isEncrypted(txt)) {
+                    String plain = TokenStore.decryptTokenText(txt, null);
+                    if (plain != null) {
+                        saveManualTokens(c, d, parent, plain, note, game);
+                        return;
+                    }
+                    showImportKeyDialog(c, "手动添加", new OnImportKey() {
+                        public void onKey(final String key) {
+                            String p = TokenStore.decryptTokenText(txt, key);
+                            if (p == null) {
+                                toastUi(c, "密钥不正确，无法解密");
+                                showImportKeyDialog(c, "手动添加", this);
+                                return;
+                            }
+                            saveManualTokens(c, d, parent, p, note, game);
+                        }
+                    });
                     return;
                 }
-                String line = TokenStore.joinLine(note, time, aid, rawSafe, mode);
-                int _rc = TokenStore.addEntry(game, line);
-                android.widget.Toast.makeText(c, _rc == 1 ? ("已保存到 " + game) : (_rc == 0 ? ("该 Token 已存在于 " + game) : ("保存失败: " + TokenStore.lastError)), android.widget.Toast.LENGTH_LONG).show();
-                if (_rc >= 0) { d.dismiss(); if (parent != null) parent.dismiss(); show(c, game, null); }
+                saveManualTokens(c, d, parent, txt, note, game);
             }
         });
         root.addView(ok);

@@ -25,8 +25,6 @@ public class TokenStore {
     /** 密钥轮换进行中的新密钥（中继）：校验哈希 + 包装密文。 */
     public static final String KEY_TOKEN_ENC_NEXT_VERIFIER = Sec.s("2e53fa428a34789621f11da02248ce518119749e2bcb01");
     public static final String KEY_TOKEN_ENC_NEXT_WRAPPED = Sec.s("2e53fa428a34789621f11da02248ce50960a6d8827ca");
-    /** 旧版默认密钥：只用于把老数据还原为明文，不再作为默认密钥使用。 */
-    private static final String LEGACY_DEFAULT_KEY = Sec.s("6b0ea213d15d");
     public static String lastError = "";
     public static android.content.Context appContext = null;
     private static final Object CRYPTO_LOCK = new Object();
@@ -121,7 +119,7 @@ public class TokenStore {
     /**
      * 升级迁移：
      * 1) 旧版把密钥明文写在 SharedPreferences（token_enc_key），改成「校验哈希 + 设备包装密文」并删除明文；
-     * 2) 旧版未设置密钥时默认用 123456 加密文件，把这类文件还原为明文（取消默认密钥）；
+     * 2) 不再有任何默认密钥：没有显式设置密钥时 Token 按明文保存；
      * 3) 旧版轮换中的中继密钥同样迁移。
      */
     private static void migrateKeyStorage() {
@@ -136,20 +134,14 @@ public class TokenStore {
         if (!hasKey) {
             String key = legacy.trim();
             if (!key.isEmpty()) {
-                if (LEGACY_DEFAULT_KEY.equals(key)) {
-                    decryptDefaultKeyFiles(key);
-                    // 只清理当前密钥记录；中继密钥交给下面单独迁移，避免中断轮换的数据丢失
+                // 旧版显式设置的密钥迁移为哈希+设备包装；不再有默认密钥
+                if (storeKeyPair(sp, key, false)) {
                     removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
                 } else {
-                    if (storeKeyPair(sp, key, false)) {
-                        removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
-                    } else {
-                        lastError = "旧密钥迁移失败，已保留原记录";
-                    }
+                    lastError = "旧密钥迁移失败，已保留原记录";
                 }
-            } else {
-                if (!legacy.isEmpty()) removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
-                decryptDefaultKeyFiles(LEGACY_DEFAULT_KEY);
+            } else if (!legacy.isEmpty()) {
+                removePrefs(sp, KEY_TOKEN_ENC_LEGACY);
             }
         } else if (!legacy.isEmpty()) {
             // 当前密钥已完成迁移，清掉遗留的明文当前密钥（中继密钥由下面单独迁移）
@@ -177,30 +169,6 @@ public class TokenStore {
             }
         }
         keyCacheLoaded = false;
-    }
-
-    /** 把仍用旧版默认密钥（123456）加密的 token 文件还原为明文；解不开的文件保持原样并记录错误。 */
-    private static void decryptDefaultKeyFiles(String key) {
-        if (key == null || key.isEmpty()) return;
-        java.util.List<File> files = new java.util.ArrayList<File>();
-        collectTokenFiles(files);
-        for (int i = 0; i < files.size(); i++) {
-            File f = files.get(i);
-            try {
-                String raw = readRaw(f);
-                if (raw == null || raw.isEmpty() || !TokenCrypto.isEncrypted(raw)) continue;
-                String plain = TokenCrypto.decrypt(raw, key);
-                if (plain == null) {
-                    lastError = "发现无法用默认密钥还原的加密文件，已保留: " + f.getName();
-                    continue;
-                }
-                if (!rewriteAtomic(f, plain)) {
-                    lastError = "默认密钥文件还原失败，已保留原文件: " + f.getName();
-                }
-            } catch (Throwable t) {
-                lastError = "默认密钥文件还原失败，已保留原文件: " + f.getName();
-            }
-        }
     }
 
     /** 把密钥以「校验哈希 + 设备包装密文」保存；next=true 时写入轮换中继字段。 */
@@ -389,6 +357,24 @@ public class TokenStore {
             }
         } catch (Throwable ignored) {}
         return false;
+    }
+
+    /**
+     * 解密一段 Token 文本（例如手动添加时粘贴的 SHQENC1: 密文）。
+     * 非密文原样返回；密文依次尝试当前密钥/中继密钥/传入密钥，解不开返回 null。
+     */
+    public static String decryptTokenText(String text, String key) {
+        if (text == null) return null;
+        String s = text.trim();
+        if (s.isEmpty()) return "";
+        if (!TokenCrypto.isEncrypted(s)) return s;
+        String plain = decryptAny(s);
+        if (plain != null) return plain;
+        if (key != null && !key.trim().isEmpty()) {
+            plain = TokenCrypto.decrypt(s, key.trim());
+            if (plain != null) return plain;
+        }
+        return null;
     }
 
     /**
@@ -643,10 +629,6 @@ public class TokenStore {
                     if (plain == null) {
                         String next = nextKey();
                         if (!next.isEmpty() && !next.equals(oldKey)) plain = TokenCrypto.decrypt(raw, next);
-                    }
-                    if (plain == null && !hasEncryptionKey()) {
-                        // 兼容旧版默认密钥 123456 加密的遗留文件
-                        plain = TokenCrypto.decrypt(raw, LEGACY_DEFAULT_KEY);
                     }
                     if (plain == null) {
                         lastError = "无法解密，已中止（未修改任何文件）: " + f.getName();
@@ -1802,10 +1784,6 @@ private static boolean isExplicitToken(String p) {
                 String pk = providedKey == null ? "" : providedKey.trim();
                 if (plain == null && !pk.isEmpty()) {
                     plain = TokenCrypto.decrypt(content, pk);
-                }
-                if (plain == null && !hasEncryptionKey()) {
-                    // 兼容旧版默认密钥 123456 导出的文件（仅用于读取导入，不恢复为默认写入密钥）
-                    plain = TokenCrypto.decrypt(content, LEGACY_DEFAULT_KEY);
                 }
                 if (plain == null) {
                     res.needKey = true;
