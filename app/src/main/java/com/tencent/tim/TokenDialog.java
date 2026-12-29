@@ -631,14 +631,15 @@ public class TokenDialog {
         tk.setPadding(0, dp(c, 4), 0, dp(c, 6));
         info.addView(tk);
 
-        if (!TextUtils.isEmpty(e.note)) {
-            TextView nt = new TextView(c);
-            nt.setText("备注: " + e.note);
-            nt.setTextColor(0xFFFBBF24);
-            nt.setTextSize(11);
-            nt.setPadding(0, 0, 0, dp(c, 6));
-            info.addView(nt);
-        }
+        // 不管有没有备注都保留同一行备注位置，保证所有卡片排列一致
+        TextView nt = new TextView(c);
+        nt.setText("备注: " + (TextUtils.isEmpty(e.note) ? "无" : e.note));
+        nt.setTextColor(0xFFFBBF24);
+        nt.setTextSize(11);
+        nt.setSingleLine(true);
+        nt.setEllipsize(TextUtils.TruncateAt.END);
+        nt.setPadding(0, 0, 0, dp(c, 6));
+        info.addView(nt);
         body.addView(info);
 
         // 右侧操作列：复制本账号 / 备注 / 删除 依次竖排
