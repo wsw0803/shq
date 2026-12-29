@@ -195,7 +195,7 @@ public class MainActivity extends BaseActivity {
         }
         // 在 AgentActivity 的悬浮窗里切换过模式后，回到主界面同步选中态
         try {
-            String mode = getSharedPreferences(PREF_NAME, MODE_PRIVATE).getString("pd_key", "capture");
+            String mode = SecurePrefs.get(this).getString("pd_key", "capture");
             RadioButton target;
             if ("login".equals(mode)) {
                 target = radioLoginMode;
@@ -391,7 +391,7 @@ public class MainActivity extends BaseActivity {
         intent.setType("*/*");
         intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
         intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        android.content.SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        android.content.SharedPreferences sp = SecurePrefs.get(this);
         String dirUri = sp.getString(KEY_IMPORT_URI, "");
         if (dirUri != null && dirUri.length() > 0 && Build.VERSION.SDK_INT >= 26) {
             try { intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.net.Uri.parse(dirUri)); } catch (Throwable t) {}
@@ -420,7 +420,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void loadStorageMethod() {
-        SharedPreferences prefs = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        SharedPreferences prefs = SecurePrefs.get(this);
         String uriString = prefs.getString(KEY_STORAGE_URI, "");
         if (!uriString.isEmpty()) {
             storageUri = Uri.parse(uriString);
@@ -430,7 +430,7 @@ public class MainActivity extends BaseActivity {
 
     private void saveStorageUri(Uri uri) {
         storageUri = uri;
-        SharedPreferences.Editor editor = getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit();
+        SharedPreferences.Editor editor = SecurePrefs.get(this).edit();
         editor.putString(KEY_STORAGE_URI, uri.toString());
         editor.apply();
         useSaf = true;
@@ -592,7 +592,7 @@ public class MainActivity extends BaseActivity {
             android.net.Uri uri = data.getData();
             if (uri != null) {
                 try { getContentResolver().takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Throwable t) {}
-                try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putString(KEY_IMPORT_URI, uri.toString()).apply(); } catch (Throwable t) {}
+                try { SecurePrefs.get(this).edit().putString(KEY_IMPORT_URI, uri.toString()).apply(); } catch (Throwable t) {}
                 TokenStore.ImportResult res = TokenStore.importFromUri(this, uri);
                 addLog("[导入] 自动识别 " + res.added + " 条，待归类 " + res.unknownLines.size() + " 条，跳过 " + res.skipped + " 条" + (TokenStore.lastError.isEmpty() ? "" : ("，错误: " + TokenStore.lastError)));
                 TokenDialog.showChooseGameForTokens(this, res);
@@ -671,7 +671,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void loadSavedMode() {
-        String mode = getSharedPreferences(PREF_NAME, MODE_PRIVATE).getString("pd_key", "capture");
+        String mode = SecurePrefs.get(this).getString("pd_key", "capture");
         if ("login".equals(mode)) {
             radioLoginMode.setChecked(true);
         } else {
@@ -684,7 +684,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void loadSelectedGame() {
-        SharedPreferences prefs = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        SharedPreferences prefs = SecurePrefs.get(this);
         selectedGameUrl = prefs.getString(SELECTED_GAME_URL_KEY, "");
         selectedGameName = prefs.getString(SELECTED_GAME_NAME_KEY, "");
         updateSelectGameButtonText();
@@ -699,13 +699,13 @@ public class MainActivity extends BaseActivity {
     }
 
     public void saveMode(String mode) {
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+        SecurePrefs.get(this).edit()
                 .putString("pd_key", mode)
                 .apply();
     }
 
     public void saveSelectedGame(String name, String url) {
-        SharedPreferences.Editor editor = getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit();
+        SharedPreferences.Editor editor = SecurePrefs.get(this).edit();
         editor.putString(SELECTED_GAME_NAME_KEY, name);
         editor.putString(SELECTED_GAME_URL_KEY, url);
         editor.apply();
@@ -967,7 +967,7 @@ public class MainActivity extends BaseActivity {
     /** 镜像模式下的缓存列表：只接受来源为 mirror 的 synced_data。 */
     private void loadMirrorCachedGameList() {
         gameList.clear();
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        SharedPreferences p = SecurePrefs.get(this);
         String source = p.getString(KEY_GAME_LIST_SOURCE, "");
         if (!"mirror".equals(source)) {
             addLog("[镜像] 暂无镜像缓存，等待拉取");
@@ -992,7 +992,7 @@ public class MainActivity extends BaseActivity {
 
     /** 切换 AppID 来源后清空旧来源的选中游戏，避免镜像模式继续使用本地 AppID。 */
     private void clearSelectedGameForSourceSwitch() {
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+        SecurePrefs.get(this).edit()
                 .remove(SELECTED_GAME_NAME_KEY)
                 .remove(SELECTED_GAME_URL_KEY).apply();
         selectedGameName = "";
@@ -1002,7 +1002,7 @@ public class MainActivity extends BaseActivity {
 
     /** 本地模式：直接使用内置 AppID 列表（不读取镜像缓存）。 */
     private void loadBuiltinGameList() {
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        SharedPreferences p = SecurePrefs.get(this);
         gameList.clear();
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         StringBuilder sb = new StringBuilder();
@@ -1025,7 +1025,7 @@ public class MainActivity extends BaseActivity {
      */
     private void ensureValidSelection() {
         if (gameList.isEmpty()) return;
-        SharedPreferences p = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        SharedPreferences p = SecurePrefs.get(this);
         String saved = p.getString(SELECTED_GAME_URL_KEY, "");
         String savedName = p.getString(SELECTED_GAME_NAME_KEY, selectedGameName == null ? "" : selectedGameName);
         String savedAid = com.tencent.tim.TokenStore.appidOfUrl(saved);
@@ -1053,7 +1053,7 @@ public class MainActivity extends BaseActivity {
     private void selectGameSilently(GameItem g) {
         if (g == null) return;
         if (g.name.equals(selectedGameName) && g.url.equals(selectedGameUrl)) return;
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+        SecurePrefs.get(this).edit()
                 .putString(SELECTED_GAME_NAME_KEY, g.name)
                 .putString(SELECTED_GAME_URL_KEY, g.url).apply();
         selectedGameName = g.name;
@@ -1065,7 +1065,7 @@ public class MainActivity extends BaseActivity {
 
 
     private boolean isFakeQrLoginEnabled() {
-        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_FAKE_QR_LOGIN, false);
+        return SecurePrefs.get(this).getBoolean(KEY_FAKE_QR_LOGIN, false);
     }
 
     private void updateFakeQrLoginButton() {
@@ -1075,13 +1075,13 @@ public class MainActivity extends BaseActivity {
 
     private void toggleFakeQrLogin() {
         boolean next = !isFakeQrLoginEnabled();
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FAKE_QR_LOGIN, next).apply();
+        SecurePrefs.get(this).edit().putBoolean(KEY_FAKE_QR_LOGIN, next).apply();
         updateFakeQrLoginButton();
         addLog("[模式] 抓号自登已" + (next ? "开启" : "关闭"));
     }
 
     private boolean isFloatingSwitchEnabled() {
-        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_FLOATING_SWITCH, true);
+        return SecurePrefs.get(this).getBoolean(KEY_FLOATING_SWITCH, true);
     }
 
     private void updateFloatingSwitchButton() {
@@ -1091,13 +1091,13 @@ public class MainActivity extends BaseActivity {
 
     private void toggleFloatingSwitch() {
         boolean next = !isFloatingSwitchEnabled();
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_FLOATING_SWITCH, next).apply();
+        SecurePrefs.get(this).edit().putBoolean(KEY_FLOATING_SWITCH, next).apply();
         updateFloatingSwitchButton();
         addLog("[模式] 模式切换已" + (next ? "开启" : "关闭"));
     }
 
     private boolean isMirrorAppidEnabled() {
-        return getSharedPreferences(PREF_NAME, MODE_PRIVATE).getBoolean(KEY_MIRROR_APPID, true);
+        return SecurePrefs.get(this).getBoolean(KEY_MIRROR_APPID, true);
     }
 
     private void updateAppidSourceButton() {
@@ -1108,7 +1108,7 @@ public class MainActivity extends BaseActivity {
 
     private void toggleAppidSource() {
         boolean mirror = !isMirrorAppidEnabled();
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_MIRROR_APPID, mirror).apply();
+        SecurePrefs.get(this).edit().putBoolean(KEY_MIRROR_APPID, mirror).apply();
         updateAppidSourceButton();
         addLog("[镜像] appid 来源已切换为" + (mirror ? "镜像" : "本地"));
         switchGameListSource();
@@ -1117,7 +1117,7 @@ public class MainActivity extends BaseActivity {
     /** 切换 AppID 来源：清掉上一模式的缓存后按当前选择重新加载。 */
     private void switchGameListSource() {
         gameListGeneration++;
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+        SecurePrefs.get(this).edit()
                 .remove(KEY_SYNCED_DATA)
                 .remove(KEY_GAME_LIST_SOURCE)
                 .remove(SELECTED_GAME_NAME_KEY)
@@ -1231,7 +1231,7 @@ public class MainActivity extends BaseActivity {
             addLog("[镜像] 列表格式无效，继续使用本地/内置列表");
             return;
         }
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+        SecurePrefs.get(this).edit()
                 .putString(KEY_SYNCED_DATA, cache.toString())
                 .putString(KEY_GAME_LIST_SOURCE, "mirror").apply();
         try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}

@@ -191,7 +191,7 @@ public class FloatingModeSwitch {
             int defX = Math.max(0, screen[0] - ballSize - dp12);
             int defY = Math.min(dp64, Math.max(0, screen[1] - ballSize));
             android.content.SharedPreferences sp =
-                    activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+                    SecurePrefs.get(activity);
             int sx = sp.getInt(KEY_BALL_X, defX);
             int sy = sp.getInt(KEY_BALL_Y, defY);
             attrs.x = Math.min(Math.max(sx, 0), Math.max(0, screen[0] - ballSize));
@@ -273,7 +273,7 @@ public class FloatingModeSwitch {
     private void savePosition() {
         if (lp == null) return;
         try {
-            activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            SecurePrefs.get(activity).edit()
                     .putInt(KEY_BALL_X, lp.x)
                     .putInt(KEY_BALL_Y, lp.y)
                     .apply();

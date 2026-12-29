@@ -23,6 +23,7 @@ import android.widget.Toast;
 import com.tencent.tim.R;
 import com.tencent.tim.BaseActivity;
 import com.tencent.tim.NormalWebViewClient;
+import com.tencent.tim.SecurePrefs;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -125,7 +126,7 @@ public class AgentActivity extends BaseActivity {
             currentMode = modeFromIntent;
         } else {
             // 没有 mode，则从 SharedPreferences 读取保存的模式
-            SharedPreferences prefs = getSharedPreferences("myPrefs", MODE_PRIVATE);
+            SharedPreferences prefs = SecurePrefs.get(this);
             String savedMode = prefs.getString("pd_key", "capture");
             currentMode = savedMode;
 
@@ -279,7 +280,7 @@ public class AgentActivity extends BaseActivity {
     /** 抓号 / 上号页面显示悬浮切换小球（可在主页面开关里关闭）。 */
     private void updateModeSwitch(String mode) {
         try {
-            boolean enabled = getSharedPreferences("myPrefs", MODE_PRIVATE)
+            boolean enabled = SecurePrefs.get(this)
                     .getBoolean("floating_switch_enabled", true);
             if (!enabled) {
                 if (modeSwitch != null) {
@@ -312,7 +313,7 @@ public class AgentActivity extends BaseActivity {
         if (newMode == null || newMode.equals(currentMode)) return;
         if (!"login".equals(newMode) && !"capture".equals(newMode)) return;
         try {
-            getSharedPreferences("myPrefs", MODE_PRIVATE).edit()
+            SecurePrefs.get(this).edit()
                     .putString("pd_key", newMode).apply();
             stopCurrentLoginClient();
             currentMode = newMode;
@@ -412,7 +413,7 @@ public class AgentActivity extends BaseActivity {
      * 由调用方明确告诉用户「没拿到 AppID，请重新选择游戏」。
      */
     private String getLoginUrl() {
-        SharedPreferences prefs = getSharedPreferences("myPrefs", MODE_PRIVATE);
+        SharedPreferences prefs = SecurePrefs.get(this);
         String savedUrl = prefs.getString("selected_game_url", "");
         String gameName = prefs.getString("selected_game_name", "");
         String url = com.tencent.tim.TokenStore.resolveLoginUrl(savedUrl, gameName);
@@ -489,7 +490,7 @@ public class AgentActivity extends BaseActivity {
                 // 保存 token、显示「继续抓下一个」、清登录态，不自动结束页面。
                 final boolean autoFakeLogin = "capture".equals(currentMode)
                         && !isOpenedByShqInternal()
-                        && getSharedPreferences("myPrefs", MODE_PRIVATE)
+                        && SecurePrefs.get(this)
                                 .getBoolean("fake_normal_qr_login", false);
 
                 if (!"login".equals(currentMode)) {
@@ -607,7 +608,7 @@ public class AgentActivity extends BaseActivity {
     private String appidFrom(String url) {
         String a = com.tencent.tim.TokenStore.appidOfUrl(url);
         if (a == null || a.isEmpty()) {
-            String su = getSharedPreferences("myPrefs", MODE_PRIVATE).getString("selected_game_url", "");
+            String su = SecurePrefs.get(this).getString("selected_game_url", "");
             a = com.tencent.tim.TokenStore.appidOfUrl(su);
         }
         return (a == null || a.isEmpty()) ? "未知" : a;
@@ -645,14 +646,14 @@ public class AgentActivity extends BaseActivity {
         return url + (url.indexOf("?") >= 0 ? "&" : "?") + "appid=" + a;
     }
     private void saveRawDataToPreferences(String data) {
-        getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+        SecurePrefs.get(this, PREF_NAME)
                 .edit()
                 .putString(KEY_RAW_TEXT, data)
                 .apply();
     }
 
     private void loadRawDataFromPreferences() {
-        String data = getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+        String data = SecurePrefs.get(this, PREF_NAME)
                 .getString(KEY_RAW_TEXT, "");
         if (data != null && !data.isEmpty()) {
             plainText.setText(data);
@@ -662,7 +663,7 @@ public class AgentActivity extends BaseActivity {
     }
 
     public String getSelectedGameName() {
-        return getSharedPreferences("myPrefs", MODE_PRIVATE)
+        return SecurePrefs.get(this)
                 .getString("selected_game_name", "未知游戏");
     }
 

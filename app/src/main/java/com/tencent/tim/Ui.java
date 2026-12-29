@@ -40,7 +40,7 @@ public class Ui {
     }
 
     public static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        return SecurePrefs.get(c);
     }
 
     public static Context wrap(Context base) {

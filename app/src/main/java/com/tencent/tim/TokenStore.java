@@ -346,7 +346,7 @@ public class TokenStore {
     private static android.content.SharedPreferences prefs() {
         if (appContext == null) return null;
         try {
-            return appContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE);
+            return SecurePrefs.get(appContext);
         } catch (Throwable t) {
             return null;
         }
@@ -1324,7 +1324,7 @@ private static boolean isExplicitToken(String p) {
         java.util.List<String[]> out = new java.util.ArrayList<String[]>();
         java.util.Set<String> seen = new java.util.HashSet<String>();
         try {
-            android.content.SharedPreferences sp = appContext.getSharedPreferences("myPrefs", android.content.Context.MODE_PRIVATE);
+            android.content.SharedPreferences sp = SecurePrefs.get(appContext);
             String synced = sp.getString("synced_data", "");
             for (String line : synced.split(";")) {
                 int k = line.indexOf("|");
@@ -1341,7 +1341,7 @@ private static boolean isExplicitToken(String p) {
     public static java.util.List<String> cloudOnlyGames() {
         java.util.List<String> names = new java.util.ArrayList<String>();
         try {
-            android.content.SharedPreferences sp = appContext.getSharedPreferences("myPrefs", android.content.Context.MODE_PRIVATE);
+            android.content.SharedPreferences sp = SecurePrefs.get(appContext);
             String synced = sp.getString("synced_data", "");
             for (String line : synced.split(";")) {
                 int k = line.indexOf("|");
@@ -1388,7 +1388,7 @@ private static boolean isExplicitToken(String p) {
         return game == null || game.isEmpty() ? "其他" : game;
     }
 
-    public static java.util.List<String> importGames() { java.util.List<String> names = new java.util.ArrayList<String>(); try { android.content.SharedPreferences sp = appContext.getSharedPreferences("myPrefs", android.content.Context.MODE_PRIVATE); String synced = sp.getString("synced_data", ""); for (String line : synced.split(";")) { int k = line.indexOf("|"); if (k <= 0) continue; String name = line.substring(0, k).trim(); if (name.isEmpty()) continue; if (!names.contains(name)) names.add(name); } } catch (Throwable ignored) {} if (names.isEmpty()) { names = allGames(); if (names.isEmpty()) names.add("其他"); } return names; }
+    public static java.util.List<String> importGames() { java.util.List<String> names = new java.util.ArrayList<String>(); try { android.content.SharedPreferences sp = SecurePrefs.get(appContext); String synced = sp.getString("synced_data", ""); for (String line : synced.split(";")) { int k = line.indexOf("|"); if (k <= 0) continue; String name = line.substring(0, k).trim(); if (name.isEmpty()) continue; if (!names.contains(name)) names.add(name); } } catch (Throwable ignored) {} if (names.isEmpty()) { names = allGames(); if (names.isEmpty()) names.add("其他"); } return names; }
     private static volatile long _cAt=0;
     private static volatile java.util.List<String> _c=null;
     public static synchronized void invalidateGamesCache(){_cAt=0;_c=null;}
@@ -1396,7 +1396,7 @@ private static boolean isExplicitToken(String p) {
         long n=System.currentTimeMillis();
         java.util.List<String> c=_c; if(c!=null&&n-_cAt<30000) return c;
         java.util.List<String> r=new java.util.ArrayList<String>();
-        try{android.content.SharedPreferences sp=appContext.getSharedPreferences("myPrefs",0);
+        try{android.content.SharedPreferences sp=SecurePrefs.get(appContext);
         for(String ln:sp.getString("synced_data","").split(";")){int k=ln.indexOf((char)124);if(k<=0)continue;
         String nm=ln.substring(0,k).trim();if(nm.length()>0&&!r.contains(nm))r.add(nm);}}catch(Throwable t){}
         for(String g:scanLocal()) if(!r.contains(g)) r.add(g);
@@ -1581,7 +1581,7 @@ private static boolean isExplicitToken(String p) {
 
     static String appidCol(String appid, String game, String raw) { if (appid != null && appid.length() > 0) { boolean _d = true; for (int _i = 0; _i < appid.length(); _i++) if (!Character.isDigit(appid.charAt(_i))) { _d = false; break; } if (_d) return appid; } String a = appidOfUrl(raw); if (a != null && a.length() > 0) return a; a = appidOfGame(game); return a == null ? "" : a; }
     static String withAppid(String u, String g) { if (u == null) return u; if (u.contains("appid=") || u.contains("client_id=")) return u; String a = appidOfGame(g);
-        if (a == null || a.isEmpty()) { try { String su = appContext.getSharedPreferences("myPrefs", 0).getString("selected_game_url", ""); java.util.regex.Matcher m = java.util.regex.Pattern.compile("client_id=([0-9]+)").matcher(su == null ? "" : su); if (m.find()) a = m.group(1); } catch (Exception ex) {} } if (a == null || a.isEmpty()) return u; return u + (u.contains("?") ? "&" : "?") + "appid=" + a; }
+        if (a == null || a.isEmpty()) { try { String su = SecurePrefs.get(appContext).getString("selected_game_url", ""); java.util.regex.Matcher m = java.util.regex.Pattern.compile("client_id=([0-9]+)").matcher(su == null ? "" : su); if (m.find()) a = m.group(1); } catch (Exception ex) {} } if (a == null || a.isEmpty()) return u; return u + (u.contains("?") ? "&" : "?") + "appid=" + a; }
 
     public static String rebuildUrl(Entry e) {
         if (e.raw != null && e.raw.contains("access_token=")) return withAppid(e.raw, e.game);
