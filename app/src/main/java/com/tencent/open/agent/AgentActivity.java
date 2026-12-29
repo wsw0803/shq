@@ -642,7 +642,8 @@ public class AgentActivity extends BaseActivity {
         if (url == null || url.contains("appid=") || url.contains("client_id=")) return url;
         String a = "";
         try { a = com.tencent.tim.TokenStore.appidOfGame(getSelectedGameName()); } catch (Exception ignored) {}
-        if (a == null || a.isEmpty()) a = "1104466820";
+        // 不再使用内置 AppID 兜底：没有可用 AppID 时原样返回，由用户先选择游戏/拉取镜像列表
+        if (a == null || a.isEmpty()) return url;
         return url + (url.indexOf("?") >= 0 ? "&" : "?") + "appid=" + a;
     }
     private void saveRawDataToPreferences(String data) {

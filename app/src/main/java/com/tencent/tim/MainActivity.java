@@ -48,39 +48,9 @@ public class MainActivity extends BaseActivity {
     private static final String SELECTED_GAME_URL_KEY = "selected_game_url";
     private static final String PTLOGIN_BASE = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?pt_enable_pwd=1&appid=716027609&pt_3rd_aid=%s&daid=381&pt_skey_valid=0&style=35&force_qr=1&autorefresh=1&s_url=http://connect.qq.com&refer_cgi=m_authorize&ucheck=1&fall_to_wv=1&status_os=0&redirect_uri=auth://tauth.qq.com/&client_id=%s&pf=openmobile_web&response_type=token&scope=all&sdkp=a&sdkv=3.5.14&sign=0&status_machine=0&switch=1&time=0&loginfrom=add&h5sig=0&loginty=6";
     private static final String KEY_SYNCED_DATA = "synced_data";
-    /** 当前 synced_data 的来源：mirror=镜像列表，local=内置 AppID 列表。 */
+    /** 旧版缓存来源标记：仅用于升级时清理旧的内置 AppID 缓存（local）。 */
     private static final String KEY_GAME_LIST_SOURCE = "game_list_source";
     private static final String KEY_STORAGE_URI = "storage_uri";
-
-    /**
-     * 内置本地 AppID 列表：不再依赖云端，本地缓存为空时直接使用这份数据，
-     * 不会退化到「加载一条 client_id 为空的登录地址」→「无法获取appid」→ 一直转圈。
-     */
-    private static final String[][] BUILTIN_GAMES = new String[][]{
-            {"和平", "1106467070"},
-            {"王者", "1104466820"},
-            {"火影", "1104307008"},
-            {"使命", "1106838536"},
-            {"PUBG", "1106545419"},
-            {"穿越火线手游", "1104512706"},
-            {"三角洲", "1110543085"},
-            {"暗区突围", "1110196838"},
-            {"永劫无间", "102150659"},
-            {"无畏契约", "1111677210"},
-            {"极品飞车", "1108169089"},
-            {"香肠派对", "1107970117"},
-            {"QQ飞车手游", "1104922185"},
-            {"英雄联盟手游", "1106040804"},
-            {"腾讯欢乐斗地主", "363"},
-            {"金铲铲之战", "1109811436"},
-            {"地下城与勇士起源", "1104294055"},
-            {"天天酷跑", "100692648"},
-            {"洛克王国世界", "1110613799"},
-            {"部落冲突", "1105771533"},
-            {"高能英雄", "1110329808"},
-            {"妄想山海", "1109838467"},
-            {"斗地主", "363"}
-    };
 
     private static final int REQUEST_CODE_OPEN_DIRECTORY = 1;
     private static final int REQUEST_STORAGE_PERMISSION = 200;
@@ -954,27 +924,13 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    private void loadGameList() {
-        if (isMirrorAppidEnabled()) {
-            // 镜像模式：只使用镜像列表（含上次镜像缓存），绝不混入本地/内置 AppID
-            loadMirrorCachedGameList();
-        } else {
-            // 本地模式：本地 AppID 就是内置 AppID，直接使用内置列表
-            loadBuiltinGameList();
-        }
-    }
-
-    /** 镜像模式下的缓存列表：只接受来源为 mirror 的 synced_data。 */
-    private void loadMirrorCachedGameList() {
+    /**
+     * 读取本地缓存（synced_data）。本地 AppID 就是上次从镜像拉取并缓存下来的列表，
+     * 不再有任何内置 AppID。appid:本地 只读这里，不联网；appid:镜像 拉取后也会写入这里。
+     */
+    private void loadCachedGameList() {
         gameList.clear();
         SharedPreferences p = SecurePrefs.get(this);
-        String source = p.getString(KEY_GAME_LIST_SOURCE, "");
-        if (!"mirror".equals(source)) {
-            addLog("[镜像] 暂无镜像缓存，等待拉取");
-            // 镜像模式不能沿用本地/内置来源选中的 AppID
-            clearSelectedGameForSourceSwitch();
-            return;
-        }
         String synced = p.getString(KEY_SYNCED_DATA, "");
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (String line : synced.split(";")) {
@@ -986,11 +942,20 @@ public class MainActivity extends BaseActivity {
             if (!seen.add(appid)) continue;
             gameList.add(new GameItem("", name, buildLocalUrl(appid)));
         }
-        addLog("[镜像] 缓存 games: " + gameList.size());
+        addLog("[本地] 缓存 AppID: " + gameList.size());
         ensureValidSelection();
     }
 
-    /** 切换 AppID 来源后清空旧来源的选中游戏，避免镜像模式继续使用本地 AppID。 */
+    /** 升级迁移：旧版 game_list_source=local 的 synced_data 是内置 AppID，已废弃，清掉。 */
+    private void migrateOldBuiltinCache() {
+        SharedPreferences p = SecurePrefs.get(this);
+        if ("local".equals(p.getString(KEY_GAME_LIST_SOURCE, ""))) {
+            p.edit().remove(KEY_SYNCED_DATA).remove(KEY_GAME_LIST_SOURCE).apply();
+            try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 切换 AppID 来源后清空旧来源的选中游戏，避免沿用旧 AppID。 */
     private void clearSelectedGameForSourceSwitch() {
         SecurePrefs.get(this).edit()
                 .remove(SELECTED_GAME_NAME_KEY)
@@ -998,25 +963,6 @@ public class MainActivity extends BaseActivity {
         selectedGameName = "";
         selectedGameUrl = "";
         updateSelectGameButtonText();
-    }
-
-    /** 本地模式：直接使用内置 AppID 列表（不读取镜像缓存）。 */
-    private void loadBuiltinGameList() {
-        SharedPreferences p = SecurePrefs.get(this);
-        gameList.clear();
-        java.util.HashSet<String> seen = new java.util.HashSet<>();
-        StringBuilder sb = new StringBuilder();
-        for (String[] g : BUILTIN_GAMES) {
-            if (!seen.add(g[1])) continue;
-            gameList.add(new GameItem("", g[0], buildLocalUrl(g[1])));
-            if (sb.length() > 0) sb.append(";");
-            sb.append(g[0]).append("|").append(g[1]);
-        }
-        p.edit().putString(KEY_SYNCED_DATA, sb.toString())
-                .putString(KEY_GAME_LIST_SOURCE, "local").apply();
-        try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
-        addLog("[本地] 内置 AppID: " + gameList.size());
-        ensureValidSelection();
     }
 
     /**
@@ -1117,9 +1063,8 @@ public class MainActivity extends BaseActivity {
     /** 切换 AppID 来源：清掉上一模式的缓存后按当前选择重新加载。 */
     private void switchGameListSource() {
         gameListGeneration++;
+        // 保留本地缓存（synced_data）：appid:本地 要用镜像缓存作为本地 AppID；只清空选中项
         SecurePrefs.get(this).edit()
-                .remove(KEY_SYNCED_DATA)
-                .remove(KEY_GAME_LIST_SOURCE)
                 .remove(SELECTED_GAME_NAME_KEY)
                 .remove(SELECTED_GAME_URL_KEY).apply();
         selectedGameName = "";
@@ -1138,15 +1083,16 @@ public class MainActivity extends BaseActivity {
     };
 
     private void refreshGameList() {
+        migrateOldBuiltinCache();
         if (isMirrorAppidEnabled()) {
-            // 镜像模式：只用镜像缓存 + 镜像拉取，不加载本地/内置 AppID
-            addLog("[镜像] 加载镜像 AppID 列表");
-            loadMirrorCachedGameList();
+            // appid:镜像 —— 只拉取镜像 AppID（先展示本地缓存，拉取成功后覆盖并写回缓存）
+            addLog("[镜像] 拉取镜像 AppID");
+            loadCachedGameList();
             loadGameListFromRepo();
         } else {
-            // 本地模式：本地 AppID 就是内置 AppID
-            addLog("[本地] 使用内置 AppID 列表");
-            loadBuiltinGameList();
+            // appid:本地 —— 只使用本地缓存（上次镜像拉取结果），不拉取镜像
+            addLog("[本地] 使用本地缓存 AppID（不拉取镜像）");
+            loadCachedGameList();
         }
     }
 
@@ -1201,7 +1147,7 @@ public class MainActivity extends BaseActivity {
                     return;
                 }
                 if (finalBody == null) {
-                    addLog("[镜像] 拉取失败，保留当前镜像列表（不回退本地/内置）");
+                    addLog("[镜像] 拉取失败，保留当前本地缓存列表");
                     return;
                 }
                 applyGameListText(finalBody);
@@ -1228,12 +1174,11 @@ public class MainActivity extends BaseActivity {
             cache.append(name).append("|").append(appid);
         }
         if (parsed.isEmpty()) {
-            addLog("[镜像] 列表格式无效，继续使用本地/内置列表");
+            addLog("[镜像] 列表格式无效，保留当前本地缓存列表");
             return;
         }
         SecurePrefs.get(this).edit()
-                .putString(KEY_SYNCED_DATA, cache.toString())
-                .putString(KEY_GAME_LIST_SOURCE, "mirror").apply();
+                .putString(KEY_SYNCED_DATA, cache.toString()).apply();
         try { com.tencent.tim.TokenStore.invalidateGamesCache(); } catch (Throwable ignored) {}
         gameList.clear();
         gameList.addAll(parsed);
