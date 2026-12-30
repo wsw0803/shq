@@ -66,9 +66,14 @@ public class AgentActivity extends BaseActivity {
         
         // 设置全屏窗口
         requestWindowFeature(1);
-        // 不强制横屏：按设备当前方向/传感器自适应（是否横屏由设备姿态决定）
+        // 按调用方 App 当前方向：启动时读取当前屏幕方向并锁定，不随设备传感器旋转
         try {
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+            int rot = getWindowManager().getDefaultDisplay().getRotation();
+            boolean landscape = rot == android.view.Surface.ROTATION_90
+                    || rot == android.view.Surface.ROTATION_270;
+            setRequestedOrientation(landscape
+                    ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } catch (Throwable ignored) {
         }
         this.mWindow = getWindow();
