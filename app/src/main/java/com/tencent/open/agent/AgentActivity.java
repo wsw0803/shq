@@ -66,7 +66,11 @@ public class AgentActivity extends BaseActivity {
         
         // 设置全屏窗口
         requestWindowFeature(1);
-        setRequestedOrientation(0);
+        // 不强制横屏：按设备当前方向/传感器自适应（是否横屏由设备姿态决定）
+        try {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        } catch (Throwable ignored) {
+        }
         this.mWindow = getWindow();
         if (Build.VERSION.SDK_INT >= 28) {
             this.mWindow.getAttributes().layoutInDisplayCutoutMode = 1;
