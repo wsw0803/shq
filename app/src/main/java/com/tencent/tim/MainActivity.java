@@ -1062,47 +1062,65 @@ public class MainActivity extends BaseActivity {
         final int generation = gameListGeneration;
         addLog("[镜像] 正在拉取游戏列表...");
         new Thread(() -> {
-            String body = null;
-            String lastError = "";
-            for (String mirror : GAME_LIST_MIRRORS) {
-                java.net.HttpURLConnection connection = null;
-                try {
-                    connection = (java.net.HttpURLConnection) new java.net.URL(mirror).openConnection();
-                    connection.setRequestMethod("GET");
-                    connection.setConnectTimeout(4000);
-                    connection.setReadTimeout(5000);
-                    connection.setInstanceFollowRedirects(true);
-                    connection.setRequestProperty("User-Agent",
-                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
-                    connection.setRequestProperty("Accept", "text/plain, */*");
-                    int code = connection.getResponseCode();
-                    if (code == 200) {
-                        BufferedReader reader = new BufferedReader(
-                                new InputStreamReader(connection.getInputStream(), "UTF-8"));
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = reader.readLine()) != null) sb.append(line).append("\n");
-                        reader.close();
-                        String text = sb.toString().trim();
-                        if (!text.isEmpty()) {
-                            body = text;
-                            addLog("[镜像] 游戏列表拉取成功");
-                            break;
+            final int n = GAME_LIST_MIRRORS.length;
+            final java.util.List<String> bodies = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(n);
+            for (final String mirror : GAME_LIST_MIRRORS) {
+                new Thread(() -> {
+                    java.net.HttpURLConnection connection = null;
+                    try {
+                        connection = (java.net.HttpURLConnection) new java.net.URL(mirror).openConnection();
+                        connection.setRequestMethod("GET");
+                        connection.setConnectTimeout(3000);
+                        connection.setReadTimeout(4000);
+                        connection.setInstanceFollowRedirects(true);
+                        connection.setRequestProperty("User-Agent",
+                                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                        connection.setRequestProperty("Accept", "text/plain, */*");
+                        int code = connection.getResponseCode();
+                        if (code == 200) {
+                            BufferedReader reader = new BufferedReader(
+                                    new InputStreamReader(connection.getInputStream(), "UTF-8"));
+                            StringBuilder sb = new StringBuilder();
+                            String line;
+                            while ((line = reader.readLine()) != null) sb.append(line).append("\n");
+                            reader.close();
+                            String text = sb.toString().trim();
+                            if (!text.isEmpty()) bodies.add(text);
                         }
-                        lastError = "空内容";
-                    } else {
-                        lastError = "HTTP " + code;
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (connection != null) {
+                            try { connection.disconnect(); } catch (Throwable ignored) {}
+                        }
+                        latch.countDown();
                     }
-                } catch (Exception e) {
-                    lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
-                } finally {
-                    if (connection != null) {
-                        try { connection.disconnect(); } catch (Throwable ignored) {}
+                }).start();
+            }
+            try { latch.await(6, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) {}
+            // 合并所有成功镜像的结果：即使某个 CDN 还缓存着旧列表，新加入的条目（如和平营地）也能补进来
+            java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<String, String>();
+            synchronized (bodies) {
+                for (String body : bodies) {
+                    String[] rows = body.split("\r?\n");
+                    for (int i = 0; i < rows.length; i++) {
+                        String line = rows[i].trim();
+                        if (line.isEmpty() || line.startsWith("#")) continue;
+                        int sep = line.indexOf('|');
+                        if (sep <= 0) continue;
+                        String name = line.substring(0, sep).trim();
+                        String appid = line.substring(sep + 1).trim();
+                        if (name.isEmpty() || !com.tencent.tim.TokenStore.isNumericAppid(appid)) continue;
+                        if (!merged.containsKey(appid)) merged.put(appid, name);
                     }
                 }
             }
-            final String finalBody = body;
-            final String finalError = lastError;
+            StringBuilder combined = new StringBuilder();
+            for (java.util.Map.Entry<String, String> en : merged.entrySet()) {
+                if (combined.length() > 0) combined.append('\n');
+                combined.append(en.getValue()).append('|').append(en.getKey());
+            }
+            final String finalBody = combined.length() == 0 ? null : combined.toString();
             runOnUiThread(() -> {
                 if (generation != gameListGeneration || !isMirrorAppidEnabled()) {
                     // 期间切换过 appid 来源（或已切到本地），丢弃旧请求结果，避免覆盖本地列表
