@@ -106,6 +106,14 @@ public class AuroraSkyView extends View {
         return playing;
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        // 弹窗等其它窗口拿到焦点时暂停刷新，回到本页再继续，避免后台空耗
+        lastFrame = 0;
+        invalidate();
+    }
+
     private static Path ridge(int... xy) {
         Path p = new Path();
         p.moveTo(0, 208);
@@ -125,7 +133,7 @@ public class AuroraSkyView extends View {
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
-        if (playing && isShown() && getWindowVisibility() == VISIBLE) {
+        if (playing && isShown() && getWindowVisibility() == VISIBLE && hasWindowFocus()) {
             long now = SystemClock.uptimeMillis();
             if (lastFrame != 0) elapsed += Math.min(80, now - lastFrame);
             lastFrame = now;

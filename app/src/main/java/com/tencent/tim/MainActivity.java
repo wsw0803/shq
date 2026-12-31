@@ -1214,13 +1214,9 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    /** 快速更新镜像：实时 raw 文件（带时间戳绕过缓存）；API/jsDelivr 作为后续兜底。 */
-    private static final String[] UPDATE_MIRRORS = {
-            "https://gh-proxy.com/https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json",
-            "https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json"
-    };
+    /** 检查更新：直接走 GitHub 官方接口，失败时回退仓库 raw 清单。 */
     private static final String UPDATE_API = "https://api.github.com/repos/wsw0803/shq/releases?per_page=100";
-    private static final String UPDATE_JSDELIVR = "https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/updates.json";
+    private static final String UPDATE_RAW = "https://raw.githubusercontent.com/wsw0803/shq/main/release/updates.json";
 
     private static String withCacheBust(String url) {
         if (url == null) return url;
@@ -1228,25 +1224,12 @@ public class MainActivity extends BaseActivity {
         return url + (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
     }
 
-    /**
-     * 下载 APK 时套一层加速前缀。
-     *
-     * release 里的安装包走 github.com 直连在国内经常几十 KB/s 甚至断流，
-     * 这几家反代对 release 资源是支持的，套上去至少能下完。
-     */
+    /** 统一使用 GitHub 官方下载地址，不再套任何加速/CDN 前缀。 */
     private static String speedUp(String url) {
-        if (url == null || url.isEmpty()) return url;
-        if (url.startsWith("https://github.com/")) return "https://gh-proxy.com/" + url;
-        return url;
+        return directUrl(url);
     }
 
-    /**
-     * 去掉加速前缀，得到 GitHub 上的原始地址。
-     *
-     * 版本清单里的地址本身就是 GitHub 直链，下载时会再套一次加速。
-     * 前面拼过前缀的地址再去拼就会变成 https://gh-proxy.com/https://gh-proxy.com/... （必然 404），
-     * 所以解析时统一还原成直链保存。
-     */
+    /** 兼容旧清单里可能带过的反代前缀，统一还原成 GitHub 直链。 */
     private static String directUrl(String url) {
         if (url == null) return "";
         String u = url.trim();
@@ -1254,39 +1237,17 @@ public class MainActivity extends BaseActivity {
         return u;
     }
 
-    /**
-     * 下载候选地址：加速线路优先，直连兜底。
-     *
-     * 原来只给一个 gh-proxy.com 的地址，镜像挂了就完全下不了。
-     * 现在按「清单来源 → 加速前缀 → 直连」的顺序排，Updater 会逐个探测，
-     * 谁先响应快就用谁。
-     */
-    private static java.util.List<String> downloadCandidates(String directUrl) {
+    /** 下载地址：只保留 GitHub 官方直链，不做多线路/分片。 */
+    private static java.util.List<String> downloadCandidates(String url) {
         java.util.List<String> list = new java.util.ArrayList<>();
-        String d = directUrl(directUrl);
-        if (d.isEmpty()) return list;
-        if (d.startsWith("https://github.com/")) {
-            // 多个加速线路一起参与分片下载，聚合带宽；jsDelivr 的 latest.apk 镜像
-            // 会经过大小校验，缓存未更新（大小不符）时自动跳过。
-            list.add("https://gh-proxy.com/" + d);
-            list.add("https://ghproxy.net/" + d);
-            list.add("https://gh-proxy.org/" + d);
-            list.add("https://cdn.jsdelivr.net/gh/wsw0803/shq@main/release/latest.apk");
-            list.add("https://fastly.jsdelivr.net/gh/wsw0803/shq@main/release/latest.apk");
-            list.add("https://ghfast.top/" + d);
-            list.add(d);
-        } else {
-            list.add(d);
-        }
+        String d = directUrl(url);
+        if (!d.isEmpty()) list.add(d);
         return list;
     }
 
     /**
-     * 检查更新：多个镜像依次尝试，任意一个成功就弹窗。
-     *
-     * 原实现只认 api.github.com，国内网络打不开时点按钮完全没反应。
-     * 现在先试 jsDelivr 上的静态清单，再试 gh-proxy 反代的 raw 文件，
-     * 最后才回落到 GitHub API——三条都不通才提示失败。
+     * 检查更新：先请求 GitHub Releases API，不通时回退到仓库 raw 的 updates.json。
+     * 不使用任何 CDN/镜像加速。
      */
     static void checkForUpdates(final android.app.Activity act) {
         new Thread(() -> {
@@ -1298,82 +1259,25 @@ public class MainActivity extends BaseActivity {
             }
             final String installed = installedTmp;
 
-            // 1) 并发的实时 raw 镜像（带时间戳绕过 CDN 缓存），新版本发布后可立刻检测到
-            final Object lock = new Object();
-            final java.util.List<java.util.List<ReleaseInfo>> newerLists = new java.util.ArrayList<>();
-            final boolean[] anySuccess = {false};
-            final String[] lastError = {""};
-            final int[] pending = {UPDATE_MIRRORS.length};
-            for (final String base : UPDATE_MIRRORS) {
-                new Thread(new Runnable() {
-                    public void run() {
-                        try {
-                            String body = httpGet(withCacheBust(base), 3500, 5000);
-                            if (body == null || body.trim().isEmpty()) throw new java.io.IOException("空响应");
-                            java.util.List<ReleaseInfo> list = parseReleases(body, installed, base);
-                            synchronized (lock) {
-                                anySuccess[0] = true;
-                                if (!list.isEmpty()) {
-                                    newerLists.add(list);
-                                    lock.notifyAll();
-                                }
-                            }
-                        } catch (Throwable t) {
-                            synchronized (lock) { lastError[0] = String.valueOf(t); }
-                        } finally {
-                            synchronized (lock) {
-                                pending[0]--;
-                                lock.notifyAll();
-                            }
-                        }
-                    }
-                }).start();
-            }
-
             java.util.List<ReleaseInfo> newer = null;
-            synchronized (lock) {
-                long deadline = startedAt + 4500L;
-                while (newerLists.isEmpty() && pending[0] > 0) {
-                    long left = deadline - System.currentTimeMillis();
-                    if (left <= 0) break;
-                    try { lock.wait(Math.min(left, 150L)); } catch (InterruptedException e) { break; }
-                }
-                if (!newerLists.isEmpty()) {
-                    int best = 0;
-                    for (int i = 1; i < newerLists.size(); i++) {
-                        if (compareVersion(highestVersion(newerLists.get(i)), highestVersion(newerLists.get(best))) > 0) {
-                            best = i;
-                        }
-                    }
-                    newer = newerLists.get(best);
-                }
+            try {
+                String body = httpGet(UPDATE_API, 5000, 8000);
+                newer = parseReleases(body, installed, UPDATE_API);
+            } catch (Throwable t) {
+                newer = null;
             }
-
-            // 2) raw 镜像都失败时，回退到 GitHub API（实时）
-            if (newer == null && !anySuccess[0]) {
+            if (newer == null) {
                 try {
-                    String body = httpGet(UPDATE_API, 4000, 6000);
-                    newer = parseReleases(body, installed, UPDATE_API);
-                    anySuccess[0] = true;
+                    String body = httpGet(withCacheBust(UPDATE_RAW), 5000, 8000);
+                    newer = parseReleases(body, installed, UPDATE_RAW);
                 } catch (Throwable t) {
-                    lastError[0] = String.valueOf(t);
-                }
-            }
-
-            // 3) API 也失败时再试 jsDelivr（CDN 可能滞后）
-            if (newer == null && !anySuccess[0]) {
-                try {
-                    String body = httpGet(withCacheBust(UPDATE_JSDELIVR), 4000, 6000);
-                    newer = parseReleases(body, installed, UPDATE_JSDELIVR);
-                    anySuccess[0] = true;
-                } catch (Throwable t) {
-                    lastError[0] = String.valueOf(t);
+                    newer = null;
                 }
             }
 
             final long elapsed = System.currentTimeMillis() - startedAt;
-            if (!anySuccess[0] || newer == null) {
-                act.runOnUiThread(() -> Toast.makeText(act, "检查更新失败：网络不通或镜像不可用", Toast.LENGTH_SHORT).show());
+            if (newer == null) {
+                act.runOnUiThread(() -> Toast.makeText(act, "检查更新失败：无法连接 GitHub", Toast.LENGTH_SHORT).show());
                 return;
             }
 
@@ -1665,7 +1569,7 @@ public class MainActivity extends BaseActivity {
 
         android.widget.Button btnOk = new android.widget.Button(act);
         btnOk.setText("更新所选版本");
-        btnOk.setTextColor(0xFF000000);
+        btnOk.setTextColor(Aurora.palette(act).nightInk);
         btnOk.setBackground(com.tencent.tim.TokenDialog.glass(act, 12, true));
         btnOk.setOnClickListener(v -> {
             final ReleaseInfo target = chosen[0];
