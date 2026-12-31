@@ -1,14 +1,15 @@
 package com.tencent.tim;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
 import android.graphics.RadialGradient;
-import android.graphics.RenderEffect;
+import android.graphics.Rect;
 import android.graphics.Shader;
-import android.os.Build;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
@@ -48,6 +49,13 @@ public class AuroraSkyView extends View {
     private Aurora.Palette palette;
     private Shader skyShader, blobStart, blobMid, blobEnd, moonGlow, curtainShader, hillShader, vignette;
     private final Shader[] sheetShaders = new Shader[SHEET_COUNT];
+    /** 幕帘先画到 1/6 分辨率的离屏位图，再做盒式模糊后放大，得到柔和光带（不依赖高版本 API）。 */
+    private Bitmap glowBmp;
+    private Canvas glowCanvas;
+    private int glowW, glowH;
+    private int[] glowPixels;
+    private int[] glowTmp;
+    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private float blobRadius;
     private int w, h;
     private float density = 1f;
@@ -156,7 +164,23 @@ public class AuroraSkyView extends View {
                 new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
         buildHills();
         buildMoon();
+        buildGlowLayer();
         built = true;
+    }
+
+    private void buildGlowLayer() {
+        try {
+            glowW = Math.max(64, w / 6);
+            glowH = Math.max(64, h / 6);
+            if (glowBmp != null && !glowBmp.isRecycled()) glowBmp.recycle();
+            glowBmp = Bitmap.createBitmap(glowW, glowH, Bitmap.Config.ARGB_8888);
+            glowCanvas = new Canvas(glowBmp);
+            glowPixels = new int[glowW * glowH];
+            glowTmp = new int[glowW * glowH];
+        } catch (Throwable t) {
+            glowBmp = null;
+            glowCanvas = null;
+        }
     }
 
     private void buildHills() {
@@ -249,20 +273,8 @@ public class AuroraSkyView extends View {
             c.restore();
         }
 
-        // 4) 极光幕帘（竖向渐变 + 左右摆动），Android 12+ 加模糊
-        boolean blur = false;
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                brush.setRenderEffect(RenderEffect.createBlurEffect(
-                        24f * density, 24f * density, Shader.TileMode.CLAMP));
-                blur = true;
-            } catch (Throwable ignored) {
-            }
-        }
-        drawCurtains(c, t);
-        if (blur) {
-            try { brush.setRenderEffect(null); } catch (Throwable ignored) {}
-        }
+        // 4) 极光幕帘（竖向渐变 + 左右摆动），离屏模糊后叠加
+        drawCurtainsSoft(c, t);
 
         // 5) 星点闪烁
         brush.setShader(null);
@@ -300,6 +312,97 @@ public class AuroraSkyView extends View {
         brush.setAlpha(255);
         c.drawRect(0, 0, w, h, brush);
         brush.setShader(null);
+    }
+
+    private void drawCurtainsSoft(Canvas c, float t) {
+        if (glowBmp == null || glowCanvas == null || glowPixels == null) return;
+        try {
+            glowCanvas.drawColor(0, PorterDuff.Mode.CLEAR);
+            glowCanvas.save();
+            glowCanvas.scale(glowW / (float) w, glowH / (float) h);
+            drawCurtains(glowCanvas, t);
+            glowCanvas.restore();
+            glowBmp.getPixels(glowPixels, 0, glowW, 0, 0, glowW, glowH);
+            premultiply(glowPixels);
+            boxBlur(glowPixels, glowTmp, glowW, glowH, 4);
+            unpremultiply(glowPixels);
+            glowBmp.setPixels(glowPixels, 0, glowW, 0, 0, glowW, glowH);
+            c.drawBitmap(glowBmp, null, new Rect(0, 0, w, h), bmpPaint);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 转为预乘 alpha，避免模糊后透明边缘出现黑边。 */
+    private static void premultiply(int[] px) {
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i];
+            int a = c >>> 24;
+            if (a == 0) { px[i] = 0; continue; }
+            int r = ((c >> 16) & 255) * a / 255;
+            int g = ((c >> 8) & 255) * a / 255;
+            int b = (c & 255) * a / 255;
+            px[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    private static void unpremultiply(int[] px) {
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i];
+            int a = c >>> 24;
+            if (a == 0) { px[i] = 0; continue; }
+            int r = Math.min(255, ((c >> 16) & 255) * 255 / a);
+            int g = Math.min(255, ((c >> 8) & 255) * 255 / a);
+            int b = Math.min(255, (c & 255) * 255 / a);
+            px[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    /** 可分离盒式模糊，每个通道独立做滑动窗口。 */
+    private static void boxBlur(int[] px, int[] tmp, int w, int h, int radius) {
+        int div = radius * 2 + 1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            int a = 0, r = 0, g = 0, b = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int c = px[row + clamp(i, 0, w - 1)];
+                a += c >>> 24;
+                r += (c >> 16) & 255;
+                g += (c >> 8) & 255;
+                b += c & 255;
+            }
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = ((a / div) << 24) | ((r / div) << 16) | ((g / div) << 8) | (b / div);
+                int co = px[row + clamp(x - radius, 0, w - 1)];
+                int ci = px[row + clamp(x + radius + 1, 0, w - 1)];
+                a += (ci >>> 24) - (co >>> 24);
+                r += ((ci >> 16) & 255) - ((co >> 16) & 255);
+                g += ((ci >> 8) & 255) - ((co >> 8) & 255);
+                b += (ci & 255) - (co & 255);
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            int a = 0, r = 0, g = 0, b = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int c = tmp[clamp(i, 0, h - 1) * w + x];
+                a += c >>> 24;
+                r += (c >> 16) & 255;
+                g += (c >> 8) & 255;
+                b += c & 255;
+            }
+            for (int y = 0; y < h; y++) {
+                px[y * w + x] = ((a / div) << 24) | ((r / div) << 16) | ((g / div) << 8) | (b / div);
+                int co = tmp[clamp(y - radius, 0, h - 1) * w + x];
+                int ci = tmp[clamp(y + radius + 1, 0, h - 1) * w + x];
+                a += (ci >>> 24) - (co >>> 24);
+                r += ((ci >> 16) & 255) - ((co >> 16) & 255);
+                g += ((ci >> 8) & 255) - ((co >> 8) & 255);
+                b += (ci & 255) - (co & 255);
+            }
+        }
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return v < min ? min : (v > max ? max : v);
     }
 
     private void drawCurtains(Canvas c, float t) {
