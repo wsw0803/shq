@@ -1,12 +1,10 @@
 package com.tencent.tim;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
-import android.os.Build;
 
 /**
  * 极光玻璃外观：配色、明暗、玻璃透明度、圆角、流光与减弱动效。
@@ -33,12 +31,9 @@ public final class Aurora {
     private Aurora() {
     }
 
-    /** 四套氛围色，颜色与极光预览一致。 */
+    /** 固定配色：星空（原极光玻璃配色）。 */
     public enum Palette {
-        AURORA("极光玻璃", 0xFF71F8EA, 0xFF6D92FF, 0xFFC58CFF, 0xFFA6BBFF, 0xFF3D50AC),
-        LAGOON("海盐薄荷", 0xFFB2FFE1, 0xFF26D5BF, 0xFF408FFF, 0xFF76E3CF, 0xFF006D63),
-        IRIS("鸢尾微光", 0xFFFFB2DD, 0xFFDA76E9, 0xFF8E74FF, 0xFFFFAFE1, 0xFF8D327B),
-        EMBER("落日余晖", 0xFFFFE697, 0xFFFF9B64, 0xFFFF667E, 0xFFFFC398, 0xFF934315);
+        STARFIELD("星空", 0xFF71F8EA, 0xFF6D92FF, 0xFFC58CFF, 0xFFA6BBFF, 0xFF3D50AC);
 
         public final String title;
         public final int start, middle, end;
@@ -59,11 +54,11 @@ public final class Aurora {
 
     public static Palette palette(Context c) {
         SharedPreferences p = Ui.prefs(c);
-        String name = p.getString(KEY_PALETTE, Palette.AURORA.name());
+        String name = p.getString(KEY_PALETTE, Palette.STARFIELD.name());
         try {
             return Palette.valueOf(name);
         } catch (Exception e) {
-            return Palette.AURORA;
+            return Palette.STARFIELD;
         }
     }
 
@@ -104,21 +99,9 @@ public final class Aurora {
         return dark ? 0xFFBEC9E4 : 0xFF455171;
     }
 
-    /** 减弱动效：用户开关，或系统已关闭动画。 */
-    public static boolean reduceMotion(Context c) {
-        if (Ui.prefs(c).getBoolean(KEY_REDUCE, false)) return true;
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                return !ValueAnimator.areAnimatorsEnabled();
-            } catch (Throwable ignored) {
-            }
-        }
-        return false;
-    }
-
-    /** 流光是否应播放：未手动暂停、未减弱动效。 */
+    /** 动态背景始终开启（已移除暂停 / 减弱动效开关）。 */
     public static boolean animateSky(Context c) {
-        return !Ui.prefs(c).getBoolean(KEY_PAUSED, false) && !reduceMotion(c);
+        return true;
     }
 
     /** 页面底色 + 三团氛围色光斑（极光预览同款）。 */

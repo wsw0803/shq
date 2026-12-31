@@ -1,8 +1,6 @@
 package com.tencent.tim;
 
 import android.content.SharedPreferences;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.widget.Button;
@@ -19,11 +17,9 @@ public class SettingsActivity extends BaseActivity {
     /** 背景图落到应用私有目录，避免依赖外部 URI 的持久化授权。 */
     private static final String BG_FILE = "bg_custom.img";
 
-    private TextView tvDpi, tvGlass, tvBright, tvCorner, tvPalette;
+    private TextView tvDpi, tvGlass, tvBright, tvCorner;
     private TextView tvTokenKey;
     private SeekBar seekDpi, seekGlass, seekBright, seekCorner;
-    private Button[] paletteButtons;
-    private Button btnFlowPause, btnReduceMotion;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,17 +36,10 @@ public class SettingsActivity extends BaseActivity {
         tvGlass = findViewById(R.id.tv_glass);
         tvBright = findViewById(R.id.tv_bright);
         tvCorner = findViewById(R.id.tv_corner);
-        tvPalette = findViewById(R.id.tv_palette);
         seekDpi = findViewById(R.id.seek_dpi);
         seekGlass = findViewById(R.id.seek_glass);
         seekBright = findViewById(R.id.seek_bright);
         seekCorner = findViewById(R.id.seek_corner);
-
-        paletteButtons = new Button[]{
-                findViewById(R.id.pal_aurora), findViewById(R.id.pal_lagoon),
-                findViewById(R.id.pal_iris), findViewById(R.id.pal_ember)};
-        btnFlowPause = findViewById(R.id.btn_flow_pause);
-        btnReduceMotion = findViewById(R.id.btn_reduce_motion);
 
         SharedPreferences p = Ui.prefs(this);
         seekDpi.setProgress(clamp(p.getInt(Ui.KEY_DPI, 100) - 50, 0, 150));
@@ -59,7 +48,6 @@ public class SettingsActivity extends BaseActivity {
         seekCorner.setProgress(clamp(p.getInt(Ui.KEY_CORNER, Ui.CORNER_DEFAULT) - Aurora.RADIUS_MIN,
                 0, Aurora.RADIUS_MAX - Aurora.RADIUS_MIN));
         labels();
-        syncAppearance();
 
         tvTokenKey = findViewById(R.id.tv_token_key_status);
         Button tokenKeyBtn = findViewById(R.id.btn_token_key);
@@ -98,7 +86,6 @@ public class SettingsActivity extends BaseActivity {
                 Ui.prefs(SettingsActivity.this).edit().putInt(Ui.KEY_GLASS, v).apply();
                 labels();
                 Ui.apply(SettingsActivity.this);
-                syncAppearance();
             }
         });
         seekCorner.setOnSeekBarChangeListener(new L() {
@@ -106,7 +93,6 @@ public class SettingsActivity extends BaseActivity {
                 Ui.prefs(SettingsActivity.this).edit().putInt(Ui.KEY_CORNER, v + Aurora.RADIUS_MIN).apply();
                 labels();
                 Ui.apply(SettingsActivity.this);
-                syncAppearance();
             }
         });
         seekBright.setOnSeekBarChangeListener(new L() {
@@ -114,40 +100,8 @@ public class SettingsActivity extends BaseActivity {
                 Ui.prefs(SettingsActivity.this).edit().putInt(Ui.KEY_BRIGHT, v).apply();
                 labels();
                 Ui.apply(SettingsActivity.this);
-                syncAppearance();
             }
         });
-
-        // 氛围色：点击立即生效，不需要重建页面
-        for (int i = 0; i < paletteButtons.length; i++) {
-            final Aurora.Palette pal = Aurora.Palette.values()[i];
-            if (paletteButtons[i] != null) {
-                paletteButtons[i].setOnClickListener(v -> {
-                    Ui.prefs(this).edit().putString(Aurora.KEY_PALETTE, pal.name()).apply();
-                    Ui.apply(this);
-                    labels();
-                    syncAppearance();
-                });
-            }
-        }
-
-        // 流光暂停 / 减弱动效
-        if (btnFlowPause != null) {
-            btnFlowPause.setOnClickListener(v -> {
-                SharedPreferences prefs = Ui.prefs(this);
-                prefs.edit().putBoolean(Aurora.KEY_PAUSED, !prefs.getBoolean(Aurora.KEY_PAUSED, false)).apply();
-                Ui.apply(this);
-                syncAppearance();
-            });
-        }
-        if (btnReduceMotion != null) {
-            btnReduceMotion.setOnClickListener(v -> {
-                SharedPreferences prefs = Ui.prefs(this);
-                prefs.edit().putBoolean(Aurora.KEY_REDUCE, !prefs.getBoolean(Aurora.KEY_REDUCE, false)).apply();
-                Ui.apply(this);
-                syncAppearance();
-            });
-        }
 
         back.setOnClickListener(v -> finish());
         reset.setOnClickListener(v -> {
@@ -158,9 +112,6 @@ public class SettingsActivity extends BaseActivity {
                     .putInt(Ui.KEY_CORNER, Ui.CORNER_DEFAULT)
                     .putInt(Ui.KEY_BG, 0)
                     .putInt(Ui.KEY_THEME, Aurora.MODE_DARK)
-                    .putString(Aurora.KEY_PALETTE, Aurora.Palette.AURORA.name())
-                    .putBoolean(Aurora.KEY_PAUSED, false)
-                    .putBoolean(Aurora.KEY_REDUCE, false)
                     .apply();
             seekDpi.setProgress(50);
             seekGlass.setProgress(Ui.GLASS_DEFAULT);
@@ -168,55 +119,9 @@ public class SettingsActivity extends BaseActivity {
             seekCorner.setProgress(Ui.CORNER_DEFAULT - Aurora.RADIUS_MIN);
             labels();
             Ui.apply(this);
-            syncAppearance();
             // 主题可能从浅色恢复为深色，重建一次把文字颜色还原
             recreate();
         });
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        syncAppearance();
-    }
-
-    private static int clamp(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
-    }
-
-    /** 刷新氛围色、主题、动效按钮的选中态。 */
-    private void syncAppearance() {
-        SharedPreferences p = Ui.prefs(this);
-        boolean light = Ui.isLightMode(this);
-        Aurora.Palette cur = Aurora.palette(this);
-        int ink = light ? cur.dayInk : cur.nightInk;
-        int secondary = Aurora.secondaryText(!light);
-        float density = getResources().getDisplayMetrics().density;
-        int corner = p.getInt(Ui.KEY_CORNER, Ui.CORNER_DEFAULT);
-
-        if (paletteButtons != null) {
-            for (int i = 0; i < paletteButtons.length; i++) {
-                Button b = paletteButtons[i];
-                if (b == null) continue;
-                boolean selected = Aurora.Palette.values()[i] == cur;
-                GradientDrawable g = new GradientDrawable();
-                g.setCornerRadius(Math.max(0, corner - 10) * density);
-                if (selected) {
-                    g.setColor(Aurora.withAlpha(ink, light ? 35 : 68));
-                    g.setStroke(Math.max(1, (int) density), Aurora.borderColor(!light));
-                } else {
-                    g.setColor(0x00000000);
-                }
-                b.setBackground(g);
-                b.setTextColor(selected ? ink : secondary);
-                b.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-            }
-        }
-
-        boolean paused = p.getBoolean(Aurora.KEY_PAUSED, false);
-        boolean reduce = p.getBoolean(Aurora.KEY_REDUCE, false);
-        if (btnFlowPause != null) btnFlowPause.setText("流光: " + (paused ? "已暂停" : "播放中"));
-        if (btnReduceMotion != null) btnReduceMotion.setText("减弱动效: " + (reduce ? "开" : "关"));
     }
 
     @Override
@@ -292,7 +197,6 @@ public class SettingsActivity extends BaseActivity {
         if (tvGlass != null) tvGlass.setText("玻璃透明度: " + p.getInt(Ui.KEY_GLASS, Ui.GLASS_DEFAULT) + "%");
         if (tvBright != null) tvBright.setText("亮度: " + p.getInt(Ui.KEY_BRIGHT, 70) + "%");
         if (tvCorner != null) tvCorner.setText("圆角: " + p.getInt(Ui.KEY_CORNER, Ui.CORNER_DEFAULT) + "dp");
-        if (tvPalette != null) tvPalette.setText("氛围色: " + Aurora.palette(this).title);
     }
 
     private abstract class L implements SeekBar.OnSeekBarChangeListener {
