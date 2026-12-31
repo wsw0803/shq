@@ -5,6 +5,10 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_window">
+    <com.tencent.tim.AuroraSkyView
+        android:id="@+id/bg_aurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
     <ImageView android:id="@+id/bg_custom" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:visibility="gone" />
     <View android:id="@+id/bg_hue" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#00000000" />
     <View android:id="@+id/bg_glass" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#00000000" />
@@ -322,6 +326,7 @@
             android:textStyle="bold"
             android:textColor="#FFFFFF"
             android:background="@drawable/glass_btn_primary"
+            android:tag="accent"
             android:textAllCaps="false"
             android:stateListAnimator="@null"
             android:minWidth="0dp"

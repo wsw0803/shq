@@ -4,14 +4,20 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.ImageView;
+import android.widget.RadioButton;
+import android.widget.SeekBar;
+import android.widget.TextView;
 
 import java.io.File;
 import java.io.InputStream;
@@ -26,9 +32,11 @@ public class Ui {
     public static final String KEY_THEME = "ui_theme";
     public static final String KEY_BASE_DPI = "ui_base_dpi";
 
-    /** 玻璃圆角，单位 dp（naozhong 默认 22）。 */
+    /** 玻璃圆角，单位 dp（极光玻璃默认 24）。 */
     public static final String KEY_CORNER = "ui_corner";
-    public static final int CORNER_DEFAULT = 22;
+    public static final int CORNER_DEFAULT = Aurora.RADIUS_DEFAULT;
+    /** 玻璃透明度默认值（数值越大越透明，与极光玻璃预览一致）。 */
+    public static final int GLASS_DEFAULT = Aurora.GLASS_DEFAULT;
 
     private static final int GLASS_BASE = 0x33FFFFFF;
     /** 应用私有目录里的背景图文件名，与 SettingsActivity 保持一致。 */
@@ -63,13 +71,25 @@ public class Ui {
         SharedPreferences p = prefs(a);
         View glassLayer = a.findViewById(R.id.bg_glass);
         if (glassLayer != null) {
-            // naozhong 的玻璃是「半透明白叠在渐变+光斑上」，没有全局白纱罩；
-            // 这里置成全透明，否则光斑会被冲淡、玻璃透不出底色
+            // 极光背景自带天空和光斑，这层透明遮罩必须清掉，否则会冲淡极光
             glassLayer.setBackgroundColor(Color.TRANSPARENT);
         }
         boolean light = isLightMode(a);
         int corner = p.getInt(KEY_CORNER, CORNER_DEFAULT);
-        applyGlass(a.findViewById(android.R.id.content), p.getInt(KEY_GLASS, 40), light, corner);
+        int glass = p.getInt(KEY_GLASS, GLASS_DEFAULT);
+        View content = a.findViewById(android.R.id.content);
+        if (content instanceof ViewGroup) {
+            View root = ((ViewGroup) content).getChildAt(0);
+            if (root != null) root.setBackground(Aurora.pageBackground(a, !light));
+        }
+        AuroraSkyView sky = a.findViewById(R.id.bg_aurora);
+        if (sky != null) {
+            sky.setPalette(Aurora.palette(a));
+            // 深色主题显示夜空极光带；浅色主题用浅色页面 + 氛围光斑
+            sky.setVisibility(light ? View.GONE : View.VISIBLE);
+            sky.play(!light && Aurora.animateSky(a));
+        }
+        applyGlass(content, glass, light, corner);
         View bright = a.findViewById(R.id.bg_hue);
         if (bright != null) {
             int b = p.getInt(KEY_BRIGHT, 70);
@@ -81,18 +101,11 @@ public class Ui {
             applyCustomBg(a, custom, p.getString(KEY_BG_URI, ""));
         }
         applyTheme(a);
-        View content0 = a.findViewById(android.R.id.content);
-        applyTypography(content0);
+        applyAccent(content, light, corner);
+        applyTypography(content);
         // 暗色下亮字有光晕，粗体显得更糊：自动细一档
-        if (!light) lightenTextWeight(content0);
-        View content = a.findViewById(android.R.id.content);
-        if (content instanceof ViewGroup) {
-            View root = ((ViewGroup) content).getChildAt(0);
-            int th = p.getInt(KEY_THEME, 0);
-            boolean lt = th == 1 || (th == 0
-                    && (a.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES);
-            if (root != null) root.setBackgroundResource(lt ? R.drawable.bg_light : bgRes(p.getInt(KEY_BG, 0)));
-        }
+        if (!light) lightenTextWeight(content);
+        applySystemBars(a, light);
     }
 
     /**
@@ -150,11 +163,10 @@ public class Ui {
      * 而多个控件共享同一个 drawable 时，直接改原对象又会互相污染。
      * 所以必须 mutate() 之后 setBackground()。
      *
-     * 配色规则（对齐 naozhong）：
-     * - 白色底 → 填充 alpha = 暗色 0.02+op*0.28 / 浅色 0.04+op*0.66，
-     *   描边 alpha = 暗色 0.04+op*0.26 / 浅色 0.12+op*0.50
-     * - 深色半透明底（日志蒙层）→ 保留自己的颜色，只跟随圆角
-     * - 彩色底（主按钮）→ 保留原色，只跟随圆角，避免被刷成白色玻璃
+     * 配色规则（对齐极光玻璃）：
+     * - 玻璃底色：深色 #10192F / 浅色 #FFFFFF，alpha = 250 - 透明度*2（数值越大越透明）
+     * - 描边：深色 #38D1DFFF / 浅色 #32324772，1dp
+     * - glass_corner 只跟随圆角，不改填充和描边
      */
     public static void applyGlass(View v, int glass) {
         applyGlass(v, glass, false, CORNER_DEFAULT);
@@ -167,31 +179,16 @@ public class Ui {
             try {
                 GradientDrawable src = (GradientDrawable) bgDrawable;
                 GradientDrawable gd = (GradientDrawable) src.mutate();
-                float density = v.getResources().getDisplayMetrics().density;
-                boolean cornerOnly = "glass_corner".equals(v.getTag());
+            float density = v.getResources().getDisplayMetrics().density;
+            boolean cornerOnly = "glass_corner".equals(v.getTag());
 
-                float op = Math.max(0, Math.min(100, glass)) / 100f;
                 gd.setCornerRadius(Math.max(0, cornerDp) * density);
 
-                android.content.res.ColorStateList csl = gd.getColor();
-                if (csl != null) {
-                    int base = csl.getDefaultColor();
-                    int r = Color.red(base), g = Color.green(base), b = Color.blue(base);
-                    if (isWhiteish(base) && !cornerOnly) {
-                        int fill = light
-                                ? (int) ((0.04f + op * 0.66f) * 255f)
-                                : (int) ((0.02f + op * 0.28f) * 255f);
-                        int border = light
-                                ? (int) ((0.12f + op * 0.50f) * 255f)
-                                : (int) ((0.04f + op * 0.26f) * 255f);
-                        fill = Math.max(0, Math.min(255, fill));
-                        border = Math.max(0, Math.min(255, border));
-                        gd.setColor(Color.argb(fill, 255, 255, 255));
-                        gd.setStroke(Math.max(1, (int) density), Color.argb(border, 255, 255, 255));
-                    } else {
-                        // 深色蒙层 / 彩色块：颜色不动，只让圆角跟随
-                        gd.setColor(Color.argb(Color.alpha(base), r, g, b));
-                    }
+                if (!cornerOnly) {
+                    int fill = Aurora.fillColor(!light);
+                    int alpha = Aurora.glassAlpha(glass);
+                    gd.setColor(Color.argb(alpha, Color.red(fill), Color.green(fill), Color.blue(fill)));
+                    gd.setStroke(Math.max(1, (int) density), Aurora.borderColor(!light));
                 }
                 v.setBackground(gd);
             } catch (Throwable ignored) {
@@ -236,8 +233,11 @@ public class Ui {
     public static void applyWindow(Context c, View root) {
         if (c == null || root == null) return;
         SharedPreferences p = prefs(c);
-        applyGlass(root, p.getInt(KEY_GLASS, 40),
-                isLightMode(c), p.getInt(KEY_CORNER, CORNER_DEFAULT));
+        int corner = p.getInt(KEY_CORNER, CORNER_DEFAULT);
+        // 弹窗里的文字沿用深色样式，弹窗底也统一用深色极光玻璃，浅色主题下不会白字白底
+        applyGlass(root, p.getInt(KEY_GLASS, GLASS_DEFAULT),
+                false, corner);
+        applyAccent(root, false, corner);
     }
 
     /** 自建 Dialog 统一入口：显示前后都调一次即可。 */
@@ -252,19 +252,88 @@ public class Ui {
     }
 
     public static boolean isLightMode(Activity a) {
-        int th = prefs(a).getInt(KEY_THEME, 0);
-        if (th == 1) return true;
-        if (th == 2) return false;
-        return (a.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        return !Aurora.isDark(a);
     }
 
     /** Context 版：悬浮窗 / 弹窗里没有 Activity 时用。 */
     public static boolean isLightMode(Context c) {
         if (c == null) return false;
-        int th = prefs(c).getInt(KEY_THEME, 0);
-        if (th == 1) return true;
-        if (th == 2) return false;
-        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        return !Aurora.isDark(c);
+    }
+
+    /**
+     * 把旧的蓝色/紫色/绿色强调色统一换成当前极光配色的强调色。
+     *
+     * 只认这几个历史色值，状态语义色（如绿色正常、红色错误）不受影响。
+     * 主按钮通过 tag="accent" 标记，改成当前配色的渐变，文字用深色保证对比度。
+     */
+    public static void applyAccent(View v, boolean light, int cornerDp) {
+        if (v == null) return;
+        Context c = v.getContext();
+        Aurora.Palette p = Aurora.palette(c);
+        int ink = light ? p.dayInk : p.nightInk;
+        float density = v.getResources().getDisplayMetrics().density;
+        if ("accent".equals(v.getTag())) {
+            GradientDrawable gd = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{p.start, p.middle});
+            gd.setCornerRadius(Math.max(0, cornerDp) * density);
+            v.setBackground(gd);
+            if (v instanceof TextView) ((TextView) v).setTextColor(0xFF101933);
+        }
+        if (v instanceof SeekBar) {
+            SeekBar sb = (SeekBar) v;
+            sb.setProgressTintList(ColorStateList.valueOf(ink));
+            sb.setThumbTintList(ColorStateList.valueOf(ink));
+        }
+        if (v instanceof RadioButton
+                && (v.getId() == R.id.radio_capture_mode || v.getId() == R.id.radio_login_mode)) {
+            StateListDrawable sel = new StateListDrawable();
+            GradientDrawable on = new GradientDrawable();
+            on.setColor(Aurora.withAlpha(ink, light ? 35 : 68));
+            on.setCornerRadius(Math.max(0, cornerDp - 4) * density);
+            GradientDrawable off = new GradientDrawable();
+            off.setColor(0x00000000);
+            off.setCornerRadius(Math.max(0, cornerDp - 4) * density);
+            sel.addState(new int[]{android.R.attr.state_checked}, on);
+            sel.addState(new int[]{}, off);
+            v.setBackground(sel);
+        }
+        if (v instanceof TextView) {
+            int c0 = ((TextView) v).getCurrentTextColor();
+            if (isLegacyAccent(c0)) ((TextView) v).setTextColor(ink);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) applyAccent(g.getChildAt(i), light, cornerDp);
+        }
+    }
+
+    private static boolean isLegacyAccent(int c) {
+        return c == 0xFF2B6CF6 || c == 0xFF6A5BF7 || c == 0xFF34D399
+                || c == 0xFFFBBF24 || c == 0xFF22D3EE;
+    }
+
+    /** 状态栏透明露出极光，导航栏跟随明暗；浅色主题使用深色图标。 */
+    public static void applySystemBars(Activity a, boolean light) {
+        try {
+            Window w = a.getWindow();
+            if (w == null) return;
+            if (Build.VERSION.SDK_INT >= 21) {
+                w.setStatusBarColor(Color.TRANSPARENT);
+                w.setNavigationBarColor(light ? 0xFFEFF4FF : 0xFF090E20);
+            }
+            int flags = w.getDecorView().getSystemUiVisibility();
+            if (Build.VERSION.SDK_INT >= 23) {
+                if (light) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (light) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            w.getDecorView().setSystemUiVisibility(flags);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void tint(View v, boolean light) {
@@ -273,7 +342,9 @@ public class Ui {
             int c = t.getCurrentTextColor();
             int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
             if (light) {
-                if (r + g + b > 480) t.setTextColor(0xFF0A0F1A);
+                // 强调色交给 applyAccent 换成当前极光配色，这里不要先压成灰色
+                if (isLegacyAccent(c)) {
+                } else if (r + g + b > 480) t.setTextColor(0xFF0A0F1A);
                 else if (r + g + b > 300) t.setTextColor(0xFF46536B);
             }
         }

@@ -31,10 +31,15 @@ public class BaseActivity extends AppCompatActivity {
 
     private int edgeWidthPx = 0;
     private int edgeSlopPx = 0;
+    /** 创建页面时的明暗与主题模式，用来在设置页切换主题后回到本页时自动重建。 */
+    private boolean appliedLight;
+    private int appliedMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        appliedLight = Ui.isLightMode(this);
+        appliedMode = Aurora.mode(this);
         float density = getResources().getDisplayMetrics().density;
         edgeWidthPx = (int) (EDGE_WIDTH_DP * density);
         edgeSlopPx = (int) (EDGE_SLOP_DP * density);
@@ -50,8 +55,24 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 在设置页切换明暗/跟随系统后，回到旧页面时文字颜色是按旧主题染的，需要重建一次
+        boolean light = Ui.isLightMode(this);
+        int mode = Aurora.mode(this);
+        if (light != appliedLight || mode != appliedMode) {
+            appliedLight = light;
+            appliedMode = mode;
+            recreate();
+            return;
+        }
         Ui.apply(this);
         Ui.syncDpi(this);
+    }
+
+    @Override
+    protected void onPause() {
+        AuroraSkyView sky = findViewById(R.id.bg_aurora);
+        if (sky != null) sky.play(false);
+        super.onPause();
     }
 
     @Override

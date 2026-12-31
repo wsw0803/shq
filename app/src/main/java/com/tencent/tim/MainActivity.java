@@ -129,20 +129,14 @@ public class MainActivity extends BaseActivity {
                     View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                     View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            mWindow.setStatusBarColor(Color.parseColor("#0A0F1A"));
-            mWindow.setNavigationBarColor(Color.parseColor("#0A0F1A"));
-        }
+        Ui.applySystemBars(this, Ui.isLightMode(this));
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && mWindow != null) {
-            mWindow.getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            Ui.applySystemBars(this, Ui.isLightMode(this));
         }
     }
 
