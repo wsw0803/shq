@@ -18,6 +18,7 @@ import java.util.Random;
 
 /**
  * 极光动态背景（全屏铺满，所有坐标按屏幕宽高比例计算，DPI 缩放后仍铺满）。
+ * 支持深色 / 浅色两套配色，并按当前氛围色调整底色、光斑、薄纱与幕帘。
  *
  * 参考人气很高的 CSS「Auroral」思路（超大渐变层缓慢旋转/平移 + 星空），
  * 再叠加流行的 mesh gradient 光斑与极光幕帘：
@@ -59,7 +60,7 @@ public class AuroraSkyView extends View {
     private float blobRadius;
     private int w, h;
     private float density = 1f;
-    private boolean playing, built;
+    private boolean playing, built, light;
     private long lastFrame, elapsed;
 
     public AuroraSkyView(Context context) {
@@ -90,6 +91,14 @@ public class AuroraSkyView extends View {
     public void setPalette(Aurora.Palette p) {
         if (p == null || p == palette) return;
         palette = p;
+        build();
+        invalidate();
+    }
+
+    /** 浅色模式：浅底 + 淡色极光，不画星星、月牙和流星。 */
+    public void setLight(boolean isLight) {
+        if (light == isLight) return;
+        light = isLight;
         build();
         invalidate();
     }
@@ -125,43 +134,72 @@ public class AuroraSkyView extends View {
         if (w <= 0 || h <= 0) return;
         Aurora.Palette p = palette;
         float maxDim = Math.max(w, h);
+        int c0, c1, c2, c3;
+        if (light) {
+            c0 = blend(0xFFF7FAFF, p.start, 0.10f);
+            c1 = blend(0xFFEEF4FF, p.middle, 0.10f);
+            c2 = blend(0xFFF3F1FF, p.end, 0.10f);
+            c3 = blend(0xFFF7F6FF, p.start, 0.08f);
+        } else {
+            c0 = blend(0xFF04060F, p.end, 0.08f);
+            c1 = blend(0xFF0A1128, p.middle, 0.10f);
+            c2 = blend(0xFF0D1733, p.start, 0.08f);
+            c3 = blend(0xFF070B1A, p.end, 0.06f);
+        }
         skyShader = new LinearGradient(0, 0, 0, h,
-                new int[]{0xFF04060F, 0xFF0A1128, 0xFF0D1733, 0xFF070B1A},
+                new int[]{c0, c1, c2, c3},
                 new float[]{0f, 0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP);
         blobRadius = maxDim * 0.62f;
+        int ba1 = light ? 76 : 112;
+        int ba2 = light ? 30 : 46;
         blobStart = new RadialGradient(0, 0, blobRadius,
-                new int[]{withAlpha(p.start, 112), withAlpha(p.start, 46), withAlpha(p.start, 0)},
+                new int[]{withAlpha(p.start, ba1), withAlpha(p.start, ba2), withAlpha(p.start, 0)},
                 new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
         blobMid = new RadialGradient(0, 0, blobRadius,
-                new int[]{withAlpha(p.middle, 112), withAlpha(p.middle, 46), withAlpha(p.middle, 0)},
+                new int[]{withAlpha(p.middle, ba1), withAlpha(p.middle, ba2), withAlpha(p.middle, 0)},
                 new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
         blobEnd = new RadialGradient(0, 0, blobRadius,
-                new int[]{withAlpha(p.end, 112), withAlpha(p.end, 46), withAlpha(p.end, 0)},
+                new int[]{withAlpha(p.end, ba1), withAlpha(p.end, ba2), withAlpha(p.end, 0)},
                 new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
         moonGlow = new RadialGradient(0, 0, 86f * density,
                 new int[]{withAlpha(p.start, 85), withAlpha(p.start, 0)},
                 null, Shader.TileMode.CLAMP);
+        float sa = light ? 0.58f : 1f;
+        int a1 = (int) (68 * sa), a2 = (int) (94 * sa), a3 = (int) (70 * sa);
+        int a4 = (int) (64 * sa), a5 = (int) (88 * sa), a6 = (int) (58 * sa);
+        int a7 = (int) (62 * sa), a8 = (int) (82 * sa), a9 = (int) (62 * sa);
         sheetShaders[0] = new LinearGradient(-w, -h, 2 * w, 2 * h,
-                new int[]{withAlpha(p.start, 0), withAlpha(p.start, 68), withAlpha(p.middle, 94),
-                        withAlpha(p.end, 70), withAlpha(p.end, 0)},
+                new int[]{withAlpha(p.start, 0), withAlpha(p.start, a1), withAlpha(p.middle, a2),
+                        withAlpha(p.end, a3), withAlpha(p.end, 0)},
                 new float[]{0f, 0.2f, 0.48f, 0.76f, 1f}, Shader.TileMode.CLAMP);
         sheetShaders[1] = new LinearGradient(-w, -h, 2 * w, 2 * h,
-                new int[]{withAlpha(p.middle, 0), withAlpha(p.middle, 64), withAlpha(p.end, 88),
-                        withAlpha(p.start, 58), withAlpha(p.start, 0)},
+                new int[]{withAlpha(p.middle, 0), withAlpha(p.middle, a4), withAlpha(p.end, a5),
+                        withAlpha(p.start, a6), withAlpha(p.start, 0)},
                 new float[]{0f, 0.24f, 0.5f, 0.78f, 1f}, Shader.TileMode.CLAMP);
         sheetShaders[2] = new LinearGradient(-w, -h, 2 * w, 2 * h,
-                new int[]{withAlpha(p.end, 0), withAlpha(p.end, 62), withAlpha(p.start, 82),
-                        withAlpha(p.middle, 62), withAlpha(p.middle, 0)},
+                new int[]{withAlpha(p.end, 0), withAlpha(p.end, a7), withAlpha(p.start, a8),
+                        withAlpha(p.middle, a9), withAlpha(p.middle, 0)},
                 new float[]{0f, 0.22f, 0.52f, 0.8f, 1f}, Shader.TileMode.CLAMP);
         curtainShader = new LinearGradient(0, 0, 0, h,
-                new int[]{withAlpha(p.start, 0), withAlpha(p.start, 58), withAlpha(p.middle, 100),
-                        withAlpha(p.end, 66), withAlpha(p.end, 0)},
+                new int[]{withAlpha(p.start, 0), withAlpha(p.start, (int) (58 * sa)),
+                        withAlpha(p.middle, (int) (100 * sa)), withAlpha(p.end, (int) (66 * sa)),
+                        withAlpha(p.end, 0)},
                 new float[]{0f, 0.16f, 0.5f, 0.78f, 1f}, Shader.TileMode.CLAMP);
-        hillShader = new LinearGradient(0, h * 0.84f, 0, h,
-                new int[]{0x00060A18, 0xCC060A18, 0xFF04070F}, null, Shader.TileMode.CLAMP);
-        vignette = new RadialGradient(w * 0.5f, h * 0.45f, maxDim * 0.86f,
-                new int[]{0x00000000, 0x00000000, 0x77000000},
-                new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
+        if (light) {
+            hillShader = new LinearGradient(0, h * 0.84f, 0, h,
+                    new int[]{withAlpha(p.end, 0), withAlpha(p.end, 46),
+                            withAlpha(blend(0xFFEFF4FF, p.end, 0.14f), 235)},
+                    null, Shader.TileMode.CLAMP);
+            vignette = new RadialGradient(w * 0.5f, h * 0.45f, maxDim * 0.86f,
+                    new int[]{0x00000000, 0x00000000, 0x22000000},
+                    new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
+        } else {
+            hillShader = new LinearGradient(0, h * 0.84f, 0, h,
+                    new int[]{0x00060A18, 0xCC060A18, 0xFF04070F}, null, Shader.TileMode.CLAMP);
+            vignette = new RadialGradient(w * 0.5f, h * 0.45f, maxDim * 0.86f,
+                    new int[]{0x00000000, 0x00000000, 0x77000000},
+                    new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP);
+        }
         buildHills();
         buildMoon();
         buildGlowLayer();
@@ -227,6 +265,15 @@ public class AuroraSkyView extends View {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
 
+    private static int blend(int a, int b, float t) {
+        int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+        int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+        int r = (int) (ar + (br - ar) * t);
+        int g = (int) (ag + (bg - ag) * t);
+        int bl = (int) (ab + (bb - ab) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
@@ -276,28 +323,28 @@ public class AuroraSkyView extends View {
         // 4) 极光幕帘（竖向渐变 + 左右摆动），离屏模糊后叠加
         drawCurtainsSoft(c, t);
 
-        // 5) 星点闪烁
-        brush.setShader(null);
-        for (int i = 0; i < STAR_COUNT; i++) {
-            float tw = 0.7f + 0.3f * (float) Math.sin(t * 1.4f + starP[i]);
-            int a = (int) (starA[i] * tw * 255f);
-            brush.setColor(withAlpha(0xFFFFFFFF, Math.max(0, Math.min(255, a))));
-            c.drawCircle(starX[i] * w, starY[i] * h, starR[i] * density, brush);
+        // 5) 星点、月牙、流星只在深色夜空显示
+        if (!light) {
+            brush.setShader(null);
+            for (int i = 0; i < STAR_COUNT; i++) {
+                float tw = 0.7f + 0.3f * (float) Math.sin(t * 1.4f + starP[i]);
+                int a = (int) (starA[i] * tw * 255f);
+                brush.setColor(withAlpha(0xFFFFFFFF, Math.max(0, Math.min(255, a))));
+                c.drawCircle(starX[i] * w, starY[i] * h, starR[i] * density, brush);
+            }
+
+            c.save();
+            c.translate(w * 0.80f, h * 0.10f);
+            brush.setShader(moonGlow);
+            c.drawCircle(0, 0, 86f * density, brush);
+            c.restore();
+            brush.setShader(null);
+            brush.setColor(0xFFE9F5FF);
+            brush.setAlpha(225);
+            c.drawPath(moon, brush);
+
+            drawShootingStar(c, t);
         }
-
-        // 6) 月牙 + 月晕
-        c.save();
-        c.translate(w * 0.80f, h * 0.10f);
-        brush.setShader(moonGlow);
-        c.drawCircle(0, 0, 86f * density, brush);
-        c.restore();
-        brush.setShader(null);
-        brush.setColor(0xFFE9F5FF);
-        brush.setAlpha(225);
-        c.drawPath(moon, brush);
-
-        // 7) 偶尔划过的流星
-        drawShootingStar(c, t);
 
         // 8) 底部山影
         brush.setAlpha(255);

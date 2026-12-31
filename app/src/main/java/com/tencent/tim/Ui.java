@@ -85,9 +85,10 @@ public class Ui {
         AuroraSkyView sky = a.findViewById(R.id.bg_aurora);
         if (sky != null) {
             sky.setPalette(Aurora.palette(a));
-            // 深色主题显示夜空极光带；浅色主题用浅色页面 + 氛围光斑
-            sky.setVisibility(light ? View.GONE : View.VISIBLE);
-            sky.play(!light && Aurora.animateSky(a));
+            // 深色 / 浅色主题都使用动态极光背景，浅色模式由 SkyView 切换成浅底淡色
+            sky.setLight(light);
+            sky.setVisibility(View.VISIBLE);
+            sky.play(Aurora.animateSky(a));
         }
         applyGlass(content, glass, light, corner);
         View bright = a.findViewById(R.id.bg_hue);
