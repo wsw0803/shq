@@ -131,19 +131,6 @@ public class SettingsActivity extends BaseActivity {
             }
         }
 
-        // 明暗主题：切换后重建当前页，让文字颜色按新主题重新染色
-        int[] thIds = {R.id.th_dark, R.id.th_light, R.id.th_auto};
-        for (int i = 0; i < thIds.length; i++) {
-            final int v = i;
-            Button b = findViewById(thIds[i]);
-            if (b != null) {
-                b.setOnClickListener(x -> {
-                    Ui.prefs(this).edit().putInt(Ui.KEY_THEME, v).apply();
-                    recreate();
-                });
-            }
-        }
-
         // 流光暂停 / 减弱动效
         if (btnFlowPause != null) {
             btnFlowPause.setOnClickListener(v -> {
@@ -224,16 +211,6 @@ public class SettingsActivity extends BaseActivity {
                 b.setTextColor(selected ? ink : secondary);
                 b.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
             }
-        }
-
-        int[] thIds = {R.id.th_dark, R.id.th_light, R.id.th_auto};
-        int mode = Aurora.mode(this);
-        for (int i = 0; i < thIds.length; i++) {
-            Button b = findViewById(thIds[i]);
-            if (b == null) continue;
-            boolean selected = i == mode;
-            b.setTextColor(selected ? ink : secondary);
-            b.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         }
 
         boolean paused = p.getBoolean(Aurora.KEY_PAUSED, false);

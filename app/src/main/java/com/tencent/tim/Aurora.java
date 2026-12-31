@@ -3,7 +3,6 @@ package com.tencent.tim;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -68,17 +67,13 @@ public final class Aurora {
         }
     }
 
+    /** 固定深色模式（已移除浅色 / 跟随系统选项）。 */
     public static int mode(Context c) {
-        int m = Ui.prefs(c).getInt(Ui.KEY_THEME, MODE_DARK);
-        return (m >= MODE_DARK && m <= MODE_SYSTEM) ? m : MODE_DARK;
+        return MODE_DARK;
     }
 
     public static boolean isDark(Context c) {
-        int m = mode(c);
-        if (m == MODE_LIGHT) return false;
-        if (m == MODE_DARK) return true;
-        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        return true;
     }
 
     /** 当前主题的强调色（文字、图标、滑块等）。 */
