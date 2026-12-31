@@ -3,6 +3,7 @@ package com.tencent.tim;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -15,8 +16,8 @@ import java.util.Random;
 
 /**
  * 极光天空背景：在 400×208 的视口里绘制夜空、星星、月牙、流动极光与三层山峦。
- * 从极光玻璃预览的 SkyView 移植，改为铺在页面顶部并按屏幕宽度等比缩放，
- * 下方透出页面底色和氛围光斑。
+ * 从极光玻璃预览的 SkyView 移植：夜空渐变、光斑和极光幕帘铺满整屏，
+ * 星星和月牙留在顶部，山峦锚定在屏幕底部。
  */
 public class AuroraSkyView extends View {
 
@@ -24,6 +25,9 @@ public class AuroraSkyView extends View {
 
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path[] curtains = new Path[45];
+    /** 幕帘按屏幕尺寸变换后的缓存，避免每帧重建 45 条路径。 */
+    private final Path[] deviceCurtains = new Path[45];
+    private int cachedW, cachedH;
     private final Path moon = new Path();
     private final float[] stars = new float[80 * 3];
     private final Path far = ridge(0, 141, 38, 121, 61, 129, 100, 111, 156, 145, 190, 129,
@@ -64,6 +68,7 @@ public class AuroraSkyView extends View {
         for (int i = 0; i < curtains.length; ++i) {
             float k = i / (curtains.length - 1f);
             Path p = curtains[i] = new Path();
+            deviceCurtains[i] = new Path();
             p.moveTo(-22, 62 - 76 * k);
             p.cubicTo(85, 168 - 74 * k, 118, 15 - 47 * k, 206, 68 - 28 * k);
             p.cubicTo(294, 121 - 9 * k, 282, 147 - 102 * k, 427, 4 - 80 * k);
@@ -126,34 +131,63 @@ public class AuroraSkyView extends View {
             lastFrame = now;
             postInvalidateDelayed(33);
         }
-        if (getWidth() <= 0) return;
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
         float t = (float) Math.sin(elapsed * Math.PI / 13000.0);
-        // 顶部按屏幕宽度等比铺开，高度不足时底部被裁掉，不会拉扁山景或月牙。
-        float scale = getWidth() / 400f;
+        float sx = w / 400f;
+        float sy = h / 208f;
+
+        // 夜空渐变与两团氛围光斑铺满整屏
         c.save();
-        c.scale(scale, scale);
+        c.scale(sx, sy);
         wash(c, sky, 255);
         wash(c, glow, 115);
         wash(c, edge, 66);
+        c.restore();
+
+        // 星星和月牙保持在顶部，按宽度等比缩放，不随屏幕高度变形
         brush.setColor(0xB3FFFFFF);
-        for (int i = 0; i < stars.length; i += 3) c.drawCircle(stars[i], stars[i + 1], stars[i + 2], brush);
+        brush.setStyle(Paint.Style.FILL);
+        brush.setShader(null);
+        brush.setAlpha(255);
+        for (int i = 0; i < stars.length; i += 3) {
+            c.drawCircle(stars[i] * sx, stars[i + 1] * sy, Math.max(1f, stars[i + 2] * sx), brush);
+        }
+        c.save();
+        c.scale(sx, sx);
         brush.setColor(0xFFE2F8FF);
         c.drawPath(moon, brush);
+        c.restore();
+
+        // 极光幕帘按整屏尺寸变换，铺满全屏
+        if (cachedW != w || cachedH != h) {
+            Matrix m = new Matrix();
+            m.setScale(sx, sy);
+            for (int i = 0; i < curtains.length; i++) curtains[i].transform(m, deviceCurtains[i]);
+            cachedW = w;
+            cachedH = h;
+        }
 
         c.save();
-        c.translate(8 * t, -5 * t);
-        c.skew(0, .05f * t);
+        c.translate(8 * t * sx, -5 * t * sy);
+        c.skew(.05f * t * sx / sy, 0);
         brush.setStyle(Paint.Style.STROKE);
         brush.setShader(curtain);
-        for (int i = curtains.length - 1; i >= 0; --i) {
-            float k = i / (curtains.length - 1f);
-            brush.setStrokeWidth(i == 0 ? 1.4f : 3.2f);
+        for (int i = deviceCurtains.length - 1; i >= 0; --i) {
+            float k = i / (deviceCurtains.length - 1f);
+            brush.setStrokeWidth((i == 0 ? 1.4f : 3.2f) * sx);
             brush.setAlpha(i == 0 ? 228 : (int) (94 * (1 - k) * (1 - k)));
-            c.drawPath(curtains[i], brush);
+            c.drawPath(deviceCurtains[i], brush);
         }
         c.restore();
+
+        // 山峦锚定在屏幕底部，保持原比例
+        c.save();
+        c.translate(0, h - 208f * sx);
+        c.scale(sx, sx);
         brush.setShader(null);
         brush.setStyle(Paint.Style.FILL);
+        brush.setAlpha(255);
         brush.setColor(0xFF394779);
         c.drawPath(far, brush);
         brush.setColor(0xFF202E57);
