@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">极光外观实验室</string>
+    <string name="glass_value">%1$d%%</string>
+    <string name="radius_value">%1$d dp</string>
+    <string name="glass_title">玻璃透明度</string>
+    <string name="radius_title">卡片圆角</string>
+</resources>

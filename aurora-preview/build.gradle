@@ -1,0 +1,15 @@
+plugins {
+    id 'com.android.application' version '8.13.0'
+}
+
+android {
+    namespace 'dev.aurora.studio'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.aurora.studio'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+}
